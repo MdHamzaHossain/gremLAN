@@ -71,3 +71,14 @@ Idea only, from its documentation, not its code.
   the stream name and `[ZoneTransfer] ZoneId=3` format that browsers write, so Windows warns
   before running a downloaded file. We write it on every file gremLAN downloads on Windows
   (`gremlan-files/src/asker.rs`).
+
+## Platform documentation
+- Linux `uinput` (kernel documentation, https://docs.kernel.org/input/uinput.html): creating a
+  virtual keyboard and mouse without root (`input-injection/src/uinput.rs`). The choice to block
+  Magic SysRq and power keys is our own, after testing on the T490s.
+- systemd-logind `LockedHint` (https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html):
+  reading whether the session is locked, over D-Bus (`src/desktop.rs`). Unknown counts as locked.
+- XDG user directories (`user-dirs.dirs`, https://www.freedesktop.org/wiki/Software/xdg-user-dirs/):
+  where the desktop keeps the Downloads folder (`src/config.rs`).
+- POSIX `cp`, destination rule: an existing folder gets the file inside, otherwise the path is the
+  new name (`src/folder_commands.rs`, D-48).
