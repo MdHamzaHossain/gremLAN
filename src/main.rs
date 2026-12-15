@@ -41,8 +41,9 @@ Usage:
 `send` (the PC's clipboard to the laptop) or `get` (the laptop's to the PC).
 
 While gremlan control or receive runs, the other machine's shared folder: `ls [path]`,
-`download <path> [folder here]`, `upload [--replace] <file or folder> [folder there]`,
-`mkdir <path>`, `delete <path>`, `cancel`. Quote paths with spaces.
+`download <path> [folder here]`, `upload [--replace] <file or folder> [there]`,
+`mkdir <path>`, `delete <path>`, `cancel`. Quote paths with spaces. Like cp, [there] is a folder
+to put it in, or its full new path (missing folders are made).
 
 Ctrl+Alt+Shift+G always brings input back to the PC.";
 

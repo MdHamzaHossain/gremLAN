@@ -23,10 +23,12 @@ pub enum FolderCommand {
         remote: FolderPath,
         into: Option<PathBuf>,
     },
-    /// `upload [--replace] <local file or folder> [folder there]`
+    /// `upload [--replace] <local file or folder> [there]`, like `cp` (D-48): `there` an
+    /// existing folder (or `None`: the top) gets it inside; otherwise `there` is its new path,
+    /// and missing folders on the way are made.
     Upload {
         local: PathBuf,
-        into: FolderPath,
+        there: Option<FolderPath>,
         replace: bool,
     },
     /// `mkdir <path>`: and every missing folder on the way
@@ -39,7 +41,7 @@ pub enum FolderCommand {
 
 /// The commands, for the terminal's help line.
 pub const HELP: &str = "folders: ls [path], download <path> [here], upload [--replace] <file or \
-                        folder> [there], mkdir <path>, delete <path>, cancel";
+                        folder> [folder or new path there], mkdir <path>, delete <path>, cancel";
 
 /// Read a typed line. `None`: not a folder command (something else may be); `Some(Err)`: a
 /// folder command typed wrong, and what is wrong.
@@ -75,18 +77,18 @@ fn parse_words(command: &str, line: &str) -> Result<FolderCommand, String> {
             let (replace, args) = match args {
                 [flag, rest @ ..] if flag == "--replace" => (true, rest),
                 [flag, ..] if flag.starts_with("--") => {
-                    return usage("upload [--replace] <file or folder here> [folder there]")
+                    return usage("upload [--replace] <file or folder here> [path there]")
                 }
                 _ => (false, args),
             };
-            let (local, into) = match args {
-                [local] => (local, FolderPath::root()),
-                [local, into] => (local, remote_path(into)?),
-                _ => return usage("upload [--replace] <file or folder here> [folder there]"),
+            let (local, there) = match args {
+                [local] => (local, None),
+                [local, there] => (local, Some(remote_path(there)?)),
+                _ => return usage("upload [--replace] <file or folder here> [path there]"),
             };
             Ok(FolderCommand::Upload {
                 local: PathBuf::from(local),
-                into,
+                there,
                 replace,
             })
         }
@@ -208,10 +210,11 @@ pub fn run<R: Read, W: Write>(
         }
         FolderCommand::Upload {
             local: path,
-            into,
+            there,
             replace,
         } => {
-            let count = upload_any(asker, path, into, *replace, say)?;
+            let target = upload_target(asker, path, there.as_ref())?;
+            let count = upload_any(asker, path, &target, *replace, say)?;
             if count != 1 || path.is_dir() {
                 say(format!("Uploaded {count} files"));
             }
@@ -220,11 +223,7 @@ pub fn run<R: Read, W: Write>(
         FolderCommand::MakeFolder(path) => {
             // Every folder on the way, like `mkdir -p`; the host checks and logs each one, and
             // one already there is fine.
-            for depth in 1..=path.names().len() {
-                let step = FolderPath::new(path.names()[..depth].to_vec())
-                    .map_err(|e| local(&e.to_string()))?;
-                asker.make_folder(&step)?;
-            }
+            make_folders(asker, path, path.names().len())?;
             say(format!("Made the folder {path}"));
             Ok(())
         }
@@ -267,20 +266,68 @@ fn download_tree<R: Read, W: Write>(
     Ok(count)
 }
 
-/// Upload a local file, or a folder and everything in it, into `into`; returns the files sent.
+/// Make the first `depth` folders of `path` there, each one checked and logged by the host; one
+/// already there is fine.
+fn make_folders<R: Read, W: Write>(
+    asker: &mut Asker<R, W>,
+    path: &FolderPath,
+    depth: usize,
+) -> Result<(), AskError> {
+    for depth in 1..=depth {
+        let step =
+            FolderPath::new(path.names()[..depth].to_vec()).map_err(|e| local(&e.to_string()))?;
+        asker.make_folder(&step)?;
+    }
+    Ok(())
+}
+
+/// Where `upload <path> [there]` puts it (D-48, like `cp`): inside `there` if that is a folder
+/// (the top if `None`), otherwise at `there` itself, with the folders on the way made.
+fn upload_target<R: Read, W: Write>(
+    asker: &mut Asker<R, W>,
+    path: &Path,
+    there: Option<&FolderPath>,
+) -> Result<FolderPath, AskError> {
+    let inside = |folder: &FolderPath| {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| local(&format!("{} has no usable name", path.display())))?;
+        if check_file_name(name).is_err() {
+            return Err(local(&format!(
+                "{} has a name the other system can't store; give a new name after it",
+                path.display()
+            )));
+        }
+        join(folder, name)
+    };
+    let Some(there) = there else {
+        return inside(&FolderPath::root());
+    };
+    // Listing answers whether it is a folder. (A very full folder costs a long listing; the
+    // protocol has no cheaper question, and v1 doesn't need one.)
+    match asker.list(there) {
+        Ok(_) => inside(there),
+        Err(AskError::Refused(NoFolder::NotFound)) => {
+            make_folders(asker, there, there.names().len() - 1)?;
+            Ok(there.clone())
+        }
+        // a file there: replaced only with --replace, which the host checks
+        Err(AskError::Refused(NoFolder::NotAFolder)) => Ok(there.clone()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Upload a local file, or a folder and everything in it, as `target`; returns the files sent.
 fn upload_any<R: Read, W: Write>(
     asker: &mut Asker<R, W>,
     path: &Path,
-    into: &FolderPath,
+    target: &FolderPath,
     replace: bool,
     say: &mut dyn FnMut(String),
 ) -> Result<usize, AskError> {
     let meta =
         fs::symlink_metadata(path).map_err(|e| local(&format!("{}: {e}", path.display())))?;
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| local(&format!("{} has no usable name", path.display())))?;
     if meta.file_type().is_symlink() {
         say(format!(
             "skipped {} (a link; links aren't sent)",
@@ -288,14 +335,7 @@ fn upload_any<R: Read, W: Write>(
         ));
         return Ok(0);
     }
-    if check_file_name(name).is_err() {
-        say(format!(
-            "skipped {} (a name the other system can't store)",
-            path.display()
-        ));
-        return Ok(0);
-    }
-    let target = join(into, name)?;
+    let target = target.clone();
     if meta.is_file() {
         let version = asker.upload(path, &target, replace)?;
         say(format!("Uploaded {target} (version {version})"));
@@ -313,7 +353,15 @@ fn upload_any<R: Read, W: Write>(
     children.sort();
     let mut count = 0;
     for child in children {
-        count += upload_any(asker, &child, &target, replace, say)?;
+        let name = child.file_name().and_then(|name| name.to_str());
+        let Some(name) = name.filter(|name| check_file_name(name).is_ok()) else {
+            say(format!(
+                "skipped {} (a name the other system can't store)",
+                child.display()
+            ));
+            continue;
+        };
+        count += upload_any(asker, &child, &join(&target, name)?, replace, say)?;
     }
     Ok(count)
 }

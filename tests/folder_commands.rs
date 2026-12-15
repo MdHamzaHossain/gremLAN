@@ -43,7 +43,7 @@ fn commands_are_read_with_quotes_and_either_slash() {
         parse(r#"upload "D:\My Files\Report.PDF""#),
         FolderCommand::Upload {
             local: PathBuf::from(r"D:\My Files\Report.PDF"),
-            into: FolderPath::root(),
+            there: None,
             replace: false
         }
     );
@@ -51,7 +51,7 @@ fn commands_are_read_with_quotes_and_either_slash() {
         parse("upload --replace ./a.txt docs"),
         FolderCommand::Upload {
             local: PathBuf::from("./a.txt"),
-            into: path("docs"),
+            there: Some(path("docs")),
             replace: true
         }
     );
@@ -328,4 +328,40 @@ fn mkdir_makes_every_missing_folder_on_the_way() {
     // only the folders actually made are logged
     let log = fs::read_to_string(place.at("config/shared-folder.log")).unwrap();
     assert_eq!(log.lines().filter(|l| l.contains("made folder")).count(), 2);
+}
+
+/// D-48 (Hamza, 2026-12-16): `upload <here> <there>` works like `cp`. An existing folder there
+/// gets the file inside it; otherwise <there> is the full new path (renaming allowed), with
+/// missing folders on the way made.
+#[test]
+fn upload_destination_works_like_cp() {
+    let place = Place::new("upload-cp");
+    place.write("local/hehe.txt", "hehe");
+    place.write("local/proj/readme.md", "hi");
+    fs::create_dir_all(place.at("shared/docs")).unwrap();
+    let mut asker = connect(&place, MODIFY);
+    let file = place.at("local/hehe.txt").display().to_string();
+    let folder = place.at("local/proj").display().to_string();
+    let mut go = |line: String| run(&mut asker, &line, Path::new(".")).0;
+
+    // into an existing folder
+    go(format!(r#"upload "{file}" docs"#)).unwrap();
+    assert_eq!(place.read("shared/docs/hehe.txt"), "hehe");
+    // a full new path: folders made on the way
+    go(format!(r#"upload "{file}" "nestTest/test/nest/hehe.txt""#)).unwrap();
+    assert_eq!(place.read("shared/nestTest/test/nest/hehe.txt"), "hehe");
+    // a new name
+    go(format!(r#"upload "{file}" docs/renamed.txt"#)).unwrap();
+    assert_eq!(place.read("shared/docs/renamed.txt"), "hehe");
+    // an existing file there: replaced only with --replace
+    assert_eq!(
+        go(format!(r#"upload "{file}" docs/renamed.txt"#)),
+        Err(AskError::Refused(NoFolder::Exists))
+    );
+    go(format!(r#"upload --replace "{file}" docs/renamed.txt"#)).unwrap();
+    // a folder to a new name, and into an existing folder
+    go(format!(r#"upload "{folder}" copy"#)).unwrap();
+    assert_eq!(place.read("shared/copy/readme.md"), "hi");
+    go(format!(r#"upload "{folder}" docs"#)).unwrap();
+    assert_eq!(place.read("shared/docs/proj/readme.md"), "hi");
 }

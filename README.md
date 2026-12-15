@@ -9,11 +9,11 @@ PC and Linux laptops, then a shared clipboard and files. It is built secure by d
 letting another machine type on yours is remote code execution: every permission is checked on
 the machine being controlled, and nothing travels unencrypted.
 
-> **Status: in development, not yet usable.** The pieces below are built and tested on real
-> machines, but the commands that join them have not run between two machines yet. Progress is
-> tracked in [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md).
+> **Status: in development, working between the author's machines.** A Windows PC controls a
+> Fedora laptop, and they share a clipboard and a folder each. Not released yet. What has run on
+> which machine is in [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md).
 
-**212 tests pass on the Windows PC and 216 on the Linux laptop** (Fedora 44),
+**328 tests pass on the Windows PC and 333 on the Linux laptop** (Fedora 44),
 and every security rule has been broken on purpose once to see a test fail.
 
 ## Features
@@ -24,14 +24,14 @@ and every security rule has been broken on purpose once to see a test fail.
 | Cross by the screen edge, or with a hotkey (Ctrl+Alt+Shift+G) that always brings input back | Built; tested PC -> T490s (cross, return by edge, cross again, hotkey) |
 | Kill switch (Ctrl+Alt+Shift+K): input back at once, connection closed, the laptop must allow again | Built; tested PC -> T490s |
 | Each machine chooses its own edges: cross on touch, or only while chosen keys are held; hotkey changeable (`gremlan settings`) | Built, unit-tested; not yet run between machines |
-| Pairing by a 6-digit code compared on both screens; device keys pinned | Built, tested over local TCP |
+| Pairing by a 6-digit code compared on both screens; device keys pinned | Built; tested PC <-> T490s |
 | Per-device permissions (input, clipboard each way, shared folder read or modify, each separate) and a time-limited input grant | Built, tested |
 | "Controlled by <device>" shown on the laptop; no input while it is locked | Built; lock state and notification checked on the T490s |
-| Shared clipboard (text, manual hotkey, automatic opt-in) | Works PC <-> laptop (shortcut both ways, `send`/`get`); auto mode not yet tried. On GNOME the laptop asks permission each time `receive` starts |
-| One shared folder per machine: browse, download, and (with modify) upload, replace, delete; changes logged with version numbers | Built; automated tests pass; not yet tried between the machines |
+| Shared clipboard (text, manual hotkey, automatic opt-in that sends only a new copy) | Works PC <-> laptop (shortcut both ways, `send`/`get`, auto mode; a secret-marked copy refused on the PC). On GNOME the laptop asks permission each time `receive` starts |
+| One shared folder per machine: browse, download, and (with modify) upload, replace, make folders, delete; changes logged with version numbers | Built; list, download, upload, replace and nested folders tested PC -> T490s; the laptop's side, delete and cancel not yet tried |
 | Connect by IP address when discovery is blocked | Planned |
 
-## Use it (first real run in progress)
+## Use it
 
 On each Linux laptop, once, so gremLAN can create its virtual mouse and keyboard without root:
 
@@ -54,8 +54,23 @@ Then:
 | Either | `gremlan settings edge leftctrl` | cross out of this machine's screen only while left Ctrl is held (`auto`: on touch, the default) |
 | PC | `gremlan settings hotkey record` | press the new switch hotkey and let go (recording is Windows only; on Linux type keys like `leftctrl+leftshift`) |
 | PC | `gremlan settings killswitch record` | the same for the kill switch; it must differ from the hotkey by at least one key each way |
+| Either | `gremlan settings clipboard auto` | also share the clipboard on crossing, only when something new was copied (`manual`: shortcut, `send`, `get` only) |
+| Either | `gremlan settings share <full path>` | the one folder paired devices may use, as each was allowed at pairing (`none` to stop) |
 
 `--edge` and `--hotkey` on `control` (and `--edge` on `receive`) change a setting for one run.
+
+While `control` or `receive` runs, type these to use the **other** machine's shared folder:
+
+| Command | What happens |
+|---|---|
+| `ls [path]` | list a folder there |
+| `download <path> [folder here]` | a file or a whole folder, into Downloads unless you name a folder; never overwrites (`name (1)`) |
+| `upload [--replace] <file or folder> [there]` | like `cp`: `there` is a folder to put it in, or its full new path (missing folders made); needs modify |
+| `mkdir <path>` | makes every missing folder on the way; needs modify |
+| `delete <path>` | a file, or a folder and everything in it; needs modify |
+| `cancel` | stops the transfer; nothing half-written is kept |
+
+Paths use `/` or `\`; quote them if they have spaces. Links are never followed or sent.
 
 Port 4250 (TCP) must be reachable on the laptop.
 
@@ -114,7 +129,8 @@ docs/              threat model, test matrix, style reference
 
 ## Known limitations
 
-- Not usable yet: the commands that join the parts are being written.
+- Not released: no installer or signed build yet; build it with `cargo build --release`.
+- The shared folder keeps no old copies: replacing or deleting is final (the log records it).
 - Only one direction in v1: the PC controls the laptops, not the other way round.
 - GNOME's pointer acceleration can make the edge-return estimate drift; the hotkey always works.
 - An administrator or root on either machine can read the device key.
