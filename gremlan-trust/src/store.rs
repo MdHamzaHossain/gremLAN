@@ -7,7 +7,7 @@
 //!
 //! Text format, one device per line (`#` lines and blank lines are ignored):
 //! `<64 hex digits of the key> <capabilities> <name>`, capabilities being `none` or a
-//! comma-separated subset of `input,clipboard-in,clipboard-out,files`. Any malformed line rejects the whole file:
+//! comma-separated subset of `input,clipboard-in,clipboard-out,folder-read,folder-modify`. Any malformed line rejects the whole file:
 //! a half-read trust list could grant something nobody chose.
 
 use std::collections::BTreeMap;
@@ -28,15 +28,19 @@ pub enum Capability {
     ClipboardIn,
     /// may receive this machine's clipboard (D-36)
     ClipboardOut,
-    Files,
+    /// may browse and download from this machine's shared folder (D-44)
+    FolderRead,
+    /// may also upload, replace and delete in this machine's shared folder; includes read (D-44)
+    FolderModify,
 }
 
 impl Capability {
-    const ALL: [Capability; 4] = [
+    const ALL: [Capability; 5] = [
         Capability::Input,
         Capability::ClipboardIn,
         Capability::ClipboardOut,
-        Capability::Files,
+        Capability::FolderRead,
+        Capability::FolderModify,
     ];
 
     fn name(self) -> &'static str {
@@ -44,7 +48,8 @@ impl Capability {
             Self::Input => "input",
             Self::ClipboardIn => "clipboard-in",
             Self::ClipboardOut => "clipboard-out",
-            Self::Files => "files",
+            Self::FolderRead => "folder-read",
+            Self::FolderModify => "folder-modify",
         }
     }
 }
@@ -55,7 +60,8 @@ pub struct Capabilities {
     input: bool,
     clipboard_in: bool,
     clipboard_out: bool,
-    files: bool,
+    folder_read: bool,
+    folder_modify: bool,
 }
 
 impl Capabilities {
@@ -75,10 +81,20 @@ impl Capabilities {
 
     pub fn allows(&self, capability: Capability) -> bool {
         match capability {
+            // Modify includes read (D-44).
+            Capability::FolderRead => self.listed(capability) || self.folder_modify,
+            _ => self.listed(capability),
+        }
+    }
+
+    /// Whether `capability` itself was given (what the file lists), without what it implies.
+    fn listed(&self, capability: Capability) -> bool {
+        match capability {
             Capability::Input => self.input,
             Capability::ClipboardIn => self.clipboard_in,
             Capability::ClipboardOut => self.clipboard_out,
-            Capability::Files => self.files,
+            Capability::FolderRead => self.folder_read,
+            Capability::FolderModify => self.folder_modify,
         }
     }
 
@@ -87,7 +103,8 @@ impl Capabilities {
             Capability::Input => &mut self.input,
             Capability::ClipboardIn => &mut self.clipboard_in,
             Capability::ClipboardOut => &mut self.clipboard_out,
-            Capability::Files => &mut self.files,
+            Capability::FolderRead => &mut self.folder_read,
+            Capability::FolderModify => &mut self.folder_modify,
         }
     }
 
@@ -98,7 +115,7 @@ impl Capabilities {
         let mut capabilities = Self::none();
         for word in text.split(',') {
             let capability = Capability::ALL.into_iter().find(|c| c.name() == word)?;
-            if capabilities.allows(capability) {
+            if capabilities.listed(capability) {
                 return None; // listed twice
             }
             capabilities = capabilities.with(capability);
@@ -111,7 +128,7 @@ impl Display for Capabilities {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let names: Vec<&str> = Capability::ALL
             .into_iter()
-            .filter(|c| self.allows(*c))
+            .filter(|c| self.listed(*c))
             .map(Capability::name)
             .collect();
         if names.is_empty() {
@@ -194,7 +211,7 @@ impl TrustStore {
     pub fn to_text(&self) -> String {
         let mut text = String::from(
             "# gremLAN paired devices. One per line: key, capabilities, name.\n\
-             # Capabilities: none, or any of input,clipboard-in,clipboard-out,files, by commas.\n",
+             # Capabilities: none, or any of input,clipboard-in,clipboard-out,folder-read,folder-modify, by commas.\n",
         );
         for (key, device) in &self.devices {
             let hex = to_hex(key.as_bytes());

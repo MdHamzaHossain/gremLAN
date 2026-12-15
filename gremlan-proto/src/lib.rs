@@ -6,11 +6,16 @@
 
 mod error;
 mod event;
+mod folder;
 mod message;
 
 pub use error::ProtocolError;
 pub use event::{
     Axis, Edge, Event, State, BUTTON_CODES, KEY_CODES, MAX_EVENT_SIZE, MAX_MOTION_DELTA, MAX_SCROLL,
+};
+pub use folder::{
+    check_file_name, EntryKind, FolderMessage, FolderPath, NoFolder, MAX_FILE_CHUNK,
+    MAX_FILE_NAME_BYTES, MAX_PATH_BYTES, MAX_PATH_DEPTH, RESERVED_PREFIX,
 };
 pub use message::{
     Control, Message, NoClipboard, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_CHUNK, MAX_EDGE_KEYS,

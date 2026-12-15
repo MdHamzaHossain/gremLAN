@@ -28,6 +28,9 @@ pub enum ProtocolError {
     InvalidName,
     /// a key appeared twice in a list of keys
     RepeatedKey(u16),
+    /// a file or folder name that could leave the shared folder, that Windows can't store, or
+    /// that gremLAN keeps for itself (`check_file_name`)
+    InvalidFileName,
 }
 
 impl Display for ProtocolError {
@@ -50,6 +53,7 @@ impl Display for ProtocolError {
             Self::InvalidAxis(a) => write!(f, "invalid scroll axis: `{a}`"),
             Self::InvalidName => write!(f, "invalid device name"),
             Self::RepeatedKey(key) => write!(f, "key `{key}` given twice"),
+            Self::InvalidFileName => write!(f, "file name not allowed in a shared folder"),
         }
     }
 }

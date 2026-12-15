@@ -49,6 +49,17 @@ Idea only, from its documentation, not its code.
 - "Cloud Clipboard and Clipboard History Formats" -
   https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats: what the three
   registered marks mean and their values (`gremlan-clipboard/src/windows.rs`).
+- "Naming Files, Paths, and Namespaces" -
+  https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file: the characters and device
+  names (`CON`, `NUL`, `COM1`...) Windows refuses, and trailing dots and spaces. We refuse them in
+  shared-folder names on every system, so any upload can be saved on Windows
+  (`gremlan-proto/src/folder.rs`).
+
+## Algorithms
+- Howard Hinnant, "chrono-Compatible Low-Level Date Algorithms" -
+  https://howardhinnant.github.io/date_algorithms.html: turning days since 1970 into a calendar
+  date with 400-year eras starting in March. Written from the explanation for the shared-folder
+  log's UTC times (`gremlan-files/src/log.rs`).
 
 ## Security research
 - "Trojan Source" (Nicholas Boucher and Ross Anderson, 2021, CVE-2021-42574) -

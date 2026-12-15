@@ -42,6 +42,7 @@ const TYPE_CLIPBOARD_START: u8 = 0x48;
 const TYPE_CLIPBOARD_DATA: u8 = 0x49;
 const TYPE_CLIPBOARD_REQUEST: u8 = 0x4a;
 const TYPE_NO_CLIPBOARD: u8 = 0x4b;
+const TYPE_OPEN_FOLDER: u8 = 0x4c;
 
 /// The first control type byte; everything below is an input event.
 const FIRST_CONTROL_TYPE: u8 = TYPE_HELLO;
@@ -84,6 +85,10 @@ pub enum Control {
     ClipboardRequest,
     /// either way: no clipboard text was sent, and why
     NoClipboard { reason: NoClipboard },
+    /// the first message of a shared-folder connection, from the side that connected (D-45):
+    /// `yours` = I will browse your folder; otherwise you will browse mine. After it, only
+    /// `FolderMessage`s are used on that connection.
+    OpenFolder { yours: bool },
 }
 
 /// Why no clipboard text was sent.
@@ -156,6 +161,10 @@ impl Message {
                     Control::NoClipboard { reason } => {
                         out.push(TYPE_NO_CLIPBOARD);
                         out.push(*reason as u8);
+                    }
+                    Control::OpenFolder { yours } => {
+                        out.push(TYPE_OPEN_FOLDER);
+                        out.push(u8::from(*yours));
                     }
                     Control::EdgeKeys { keys } => {
                         out.push(TYPE_EDGE_KEYS);
@@ -275,6 +284,16 @@ impl Message {
                     })?,
                 }
             }
+            TYPE_OPEN_FOLDER => {
+                exact(2)?;
+                Control::OpenFolder {
+                    yours: match body[0] {
+                        0 => false,
+                        1 => true,
+                        other => return Err(ProtocolError::InvalidState(other)),
+                    },
+                }
+            }
             other => return Err(ProtocolError::UnknownEventType(other)),
         };
         control.validate()?;
@@ -348,7 +367,8 @@ impl Control {
             | Control::Ended
             | Control::KeepAlive
             | Control::ClipboardRequest
-            | Control::NoClipboard { .. } => {}
+            | Control::NoClipboard { .. }
+            | Control::OpenFolder { .. } => {}
         }
         Ok(())
     }

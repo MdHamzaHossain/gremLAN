@@ -21,7 +21,8 @@ fn pairing_alone_allows_nothing() {
         Capability::Input,
         Capability::ClipboardIn,
         Capability::ClipboardOut,
-        Capability::Files,
+        Capability::FolderRead,
+        Capability::FolderModify,
     ] {
         assert!(!store.allows(&pc, capability));
     }
@@ -36,7 +37,29 @@ fn each_capability_is_granted_separately() {
         .unwrap();
     assert!(store.allows(&pc, Capability::ClipboardIn));
     assert!(!store.allows(&pc, Capability::Input));
-    assert!(!store.allows(&pc, Capability::Files));
+    assert!(!store.allows(&pc, Capability::FolderRead));
+}
+
+/// D-44: modify includes read, read never includes modify.
+#[test]
+fn folder_modify_includes_read_and_read_alone_does_not_modify() {
+    let (reader, changer) = (key(), key());
+    let mut store = TrustStore::new();
+    let read = Capabilities::none().with(Capability::FolderRead);
+    store.pair(reader, "reader", read).unwrap();
+    let modify = Capabilities::none().with(Capability::FolderModify);
+    store.pair(changer, "changer", modify).unwrap();
+    assert!(store.allows(&reader, Capability::FolderRead));
+    assert!(!store.allows(&reader, Capability::FolderModify));
+    assert!(store.allows(&changer, Capability::FolderRead));
+    assert!(store.allows(&changer, Capability::FolderModify));
+}
+
+/// The unused `files` word of before D-44 is no longer a permission.
+#[test]
+fn the_old_files_word_is_refused() {
+    let text = format!("{} input,files PC\n", hex(&key()));
+    assert!(TrustStore::from_text(&text).is_err());
 }
 
 #[test]
@@ -61,7 +84,7 @@ fn the_list_survives_writing_and_reading_back() {
             "T490s ল্যাপটপ 🐸",
             Capabilities::none()
                 .with(Capability::ClipboardIn)
-                .with(Capability::Files),
+                .with(Capability::FolderModify),
         )
         .unwrap();
     store.pair(key(), "phone", Capabilities::none()).unwrap();
@@ -71,10 +94,10 @@ fn the_list_survives_writing_and_reading_back() {
 #[test]
 fn a_hand_edited_list_with_comments_and_windows_line_ends_is_read() {
     let pc = key();
-    let text = format!("# mine\r\n\r\n{} input,files PC\r\n", hex(&pc));
+    let text = format!("# mine\r\n\r\n{} input,folder-read PC\r\n", hex(&pc));
     let store = TrustStore::from_text(&text).unwrap();
     assert!(store.allows(&pc, Capability::Input));
-    assert!(store.allows(&pc, Capability::Files));
+    assert!(store.allows(&pc, Capability::FolderRead));
     assert!(!store.allows(&pc, Capability::ClipboardIn));
     assert_eq!(store.device(&pc).unwrap().name, "PC");
 }
