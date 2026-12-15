@@ -11,10 +11,9 @@
 //! without reading them (`offer::is_secret`).
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gremlan_proto::MAX_CLIPBOARD_BYTES;
@@ -23,6 +22,7 @@ use zbus::proxy::SignalStream;
 use zbus::{block_on, Connection, OwnedFd, OwnedObjectPath, OwnedVariant, Proxy, Variant};
 
 use crate::offer::{is_secret, text_format, SECRET_FORMAT, TEXT_FORMATS};
+use crate::pipe::{read_patiently, write_patiently};
 use crate::{Clipboard, Copied};
 
 const DEST: &str = "org.freedesktop.portal.Desktop";
@@ -30,7 +30,7 @@ const PATH: &str = "/org/freedesktop/portal/desktop";
 const REMOTE_DESKTOP: &str = "org.freedesktop.portal.RemoteDesktop";
 const CLIPBOARD: &str = "org.freedesktop.portal.Clipboard";
 
-/// How long the copying program may take to hand over its text.
+/// How long the other program may take to hand over (or take) the text.
 const READ_LIMIT: Duration = Duration::from_secs(2);
 
 /// Keep the permission until the user revokes it (portal `persist_mode` 2).
@@ -77,20 +77,8 @@ impl PortalClipboard {
         )
         .map_err(|e| e.to_string())?;
         let file = std::fs::File::from(std::os::fd::OwnedFd::from(fd));
-        // The copying program writes into a pipe; if it never finishes, give up rather than
-        // hang the connection that asked. The thread ends when the program closes its end.
-        let (done, result) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let read = file
-                .take(MAX_CLIPBOARD_BYTES as u64 + 1)
-                .read_to_end(&mut bytes);
-            let _ = done.send(read.map(|_| bytes));
-        });
-        result
-            .recv_timeout(READ_LIMIT)
-            .map_err(|_| "the copying program did not hand over the clipboard in time".to_string())?
-            .map_err(|e| e.to_string())
+        // The copying program writes into a non-blocking pipe, maybe not yet (pipe.rs).
+        read_patiently(file, MAX_CLIPBOARD_BYTES, READ_LIMIT).map_err(|e| e.to_string())
     }
 }
 
@@ -298,7 +286,9 @@ async fn serve(
                     .call("SelectionWrite", &(&session, serial))
                     .await?;
                 let mut file = std::fs::File::from(std::os::fd::OwnedFd::from(fd));
-                let written = text.is_some_and(|text| file.write_all(text.as_bytes()).is_ok());
+                let written = text.is_some_and(|text| {
+                    write_patiently(&mut file, text.as_bytes(), READ_LIMIT).is_ok()
+                });
                 drop(file);
                 let _: () = clipboard
                     .call("SelectionWriteDone", &(&session, serial, written))

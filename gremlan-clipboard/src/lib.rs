@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use gremlan_proto::{Control, NoClipboard, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_CHUNK};
 
 pub mod offer;
+pub mod pipe;
 #[cfg(target_os = "linux")]
 mod portal;
 #[cfg(target_os = "linux")]
