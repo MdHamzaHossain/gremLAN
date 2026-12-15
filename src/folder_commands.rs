@@ -29,7 +29,7 @@ pub enum FolderCommand {
         into: FolderPath,
         replace: bool,
     },
-    /// `mkdir <path>`
+    /// `mkdir <path>`: and every missing folder on the way
     MakeFolder(FolderPath),
     /// `delete <path>`: a file, or a folder and everything in it
     Delete(FolderPath),
@@ -218,7 +218,13 @@ pub fn run<R: Read, W: Write>(
             Ok(())
         }
         FolderCommand::MakeFolder(path) => {
-            asker.make_folder(path)?;
+            // Every folder on the way, like `mkdir -p`; the host checks and logs each one, and
+            // one already there is fine.
+            for depth in 1..=path.names().len() {
+                let step = FolderPath::new(path.names()[..depth].to_vec())
+                    .map_err(|e| local(&e.to_string()))?;
+                asker.make_folder(&step)?;
+            }
             say(format!("Made the folder {path}"));
             Ok(())
         }

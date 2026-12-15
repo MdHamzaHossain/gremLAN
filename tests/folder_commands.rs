@@ -308,3 +308,24 @@ fn the_downloads_folder_is_read_from_user_dirs() {
         None
     );
 }
+
+/// Hamza, 2026-12-16: `mkdir a/b/c` makes every missing folder on the way, like `mkdir -p`;
+/// folders already there are fine, and a file in the way is reported.
+#[test]
+fn mkdir_makes_every_missing_folder_on_the_way() {
+    let place = Place::new("mkdir-p");
+    place.write("shared/a/keep.txt", "x");
+    place.write("shared/file", "x");
+    let mut asker = connect(&place, MODIFY);
+    let (result, _) = run(&mut asker, "mkdir a/ক/🐸", Path::new("."));
+    result.unwrap();
+    assert!(place.at("shared/a/ক/🐸").is_dir());
+    assert_eq!(place.read("shared/a/keep.txt"), "x");
+    let (result, _) = run(&mut asker, "mkdir a/ক/🐸", Path::new("."));
+    result.unwrap();
+    let (result, _) = run(&mut asker, "mkdir file/inside", Path::new("."));
+    assert_eq!(result, Err(AskError::Refused(NoFolder::Exists)));
+    // only the folders actually made are logged
+    let log = fs::read_to_string(place.at("config/shared-folder.log")).unwrap();
+    assert_eq!(log.lines().filter(|l| l.contains("made folder")).count(), 2);
+}
