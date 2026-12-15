@@ -30,7 +30,8 @@ their results up to that date; its "not yet tried" cells won't be run. v1 is tes
 | Clipboard `send` on the laptop | tested 2026-12-16 after the fix in `09e94a2` (failed before: os error 11, non-blocking pipe) | — | |
 | Clipboard auto mode, KeePassXC copy refused | not yet tried | — | |
 | Clipboard permission kept across restarts | failing 2026-12-16, by design of GNOME 50: the dialog returns every start even with "remember" ticked; registering an app ID didn't help. xdg-desktop-portal-gnome 50.0 saves a session only with devices or screen-cast streams | — | known limit, README |
-| PC clipboard backend (read, write, secret marks, size cap) | tested 2026-12-16 on the PC: `cargo test -p gremlan-clipboard --test windows -- --ignored` | n/a | |
+| PC clipboard backend (read, write, secret marks incl. unreadable ones, size cap) | tested 2026-12-16 on the PC, again after the review fixes: `cargo test -p gremlan-clipboard --test windows -- --ignored` | n/a | |
+| Clipboard portal after the review fixes (`2306539`: serve loop, paste threads, LateClipboard) | not yet tried | — | restart `receive` to pick it up |
 | File send and folder browse | not yet tried | not yet tried | |
 | Manual connect by IP | not yet tried | not yet tried | |
 
