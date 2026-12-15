@@ -26,6 +26,7 @@ version = "0.1.0"
 name = "input-capture"
 version = "0.1.0"
 dependencies = [
+ "gremlan-proto",
  "windows-sys",
 ]
 
