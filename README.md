@@ -28,7 +28,7 @@ and every security rule has been broken on purpose once to see a test fail.
 | Per-device permissions (input, clipboard each way, shared folder read or modify, each separate) and a time-limited input grant | Built, tested |
 | "Controlled by <device>" shown on the laptop; no input while it is locked | Built; lock state and notification checked on the T490s |
 | Shared clipboard (text, manual hotkey, automatic opt-in that sends only a new copy) | Works PC <-> laptop (shortcut both ways, `send`/`get`, auto mode; a secret-marked copy refused on the PC). On GNOME the laptop asks permission each time `receive` starts |
-| One shared folder per machine: browse, download, and (with modify) upload, replace, make folders, delete; changes logged with version numbers | Built; list, download, upload, replace and nested folders tested PC -> T490s; the laptop's side, delete and cancel not yet tried |
+| One shared folder per machine: browse, download, and (with modify) upload, replace, make folders, delete; changes logged with version numbers | Built; list, download, upload (to a new nested path too), replace and nested folders tested PC -> T490s; the laptop's side, delete and cancel not yet tried |
 | Connect by IP address when discovery is blocked | Planned |
 
 ## Use it
