@@ -1,13 +1,15 @@
 //! Wire messages between gremLAN machines.
 //!
-//! This crate only turns events into bytes and back, and refuses malformed bytes. It does not
+//! This crate only turns messages into bytes and back, and refuses malformed bytes. It does not
 //! decide who may send what: that is enforced on the receiving machine by `gremlan-trust`.
 //! Replay protection and encryption belong to the secure channel (task 4), not here.
 
 mod error;
 mod event;
+mod message;
 
 pub use error::ProtocolError;
 pub use event::{
     Axis, Edge, Event, State, BUTTON_CODES, KEY_CODES, MAX_EVENT_SIZE, MAX_MOTION_DELTA, MAX_SCROLL,
 };
+pub use message::{Control, Message, MAX_GRANT_SECONDS, MAX_NAME_BYTES, MAX_SCREEN_SIDE};

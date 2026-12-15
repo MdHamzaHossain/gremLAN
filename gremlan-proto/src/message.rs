@@ -1,0 +1,180 @@
+//! Every message on the channel: an input event, or a control message about pairing, grants and
+//! the screen.
+//!
+//! Input events keep their type bytes (0 to 6, see `event.rs`). Control messages use 0x40 and up,
+//! with the same rule: each has one exact length (or, for a name, a length byte that must match
+//! the rest), and anything else is refused.
+//!
+//! Which side may send which message is not decided here: the receiving machine enforces that,
+//! and ends the session on any message it didn't expect.
+
+use crate::error::ProtocolError;
+use crate::event::Event;
+
+/// Longest device name on the wire, in bytes of UTF-8. The paired-device list allows 64
+/// characters; 4 bytes each at most.
+pub const MAX_NAME_BYTES: usize = 64 * 4;
+
+/// Longest grant a laptop can announce: 24 hours. Its own limit is lower (8 hours).
+pub const MAX_GRANT_SECONDS: u32 = 24 * 60 * 60;
+
+/// Widest or tallest screen announced, in pixels. Matches `input-capture`'s `MAX_SCREEN_SIDE`.
+pub const MAX_SCREEN_SIDE: u32 = 65_536;
+
+const TYPE_HELLO: u8 = 0x40;
+const TYPE_CONFIRM: u8 = 0x41;
+const TYPE_REQUEST_INPUT: u8 = 0x42;
+const TYPE_GRANTED: u8 = 0x43;
+const TYPE_ENDED: u8 = 0x44;
+const TYPE_SCREEN: u8 = 0x45;
+
+/// The first control type byte; everything below is an input event.
+const FIRST_CONTROL_TYPE: u8 = TYPE_HELLO;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Message {
+    Input(Event),
+    Control(Control),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Control {
+    /// pairing, both sides: the name this device suggests for itself
+    Hello { name: String },
+    /// pairing, both sides: this side's user saw the same code on both screens and said yes
+    Confirm,
+    /// controller to receiver: please ask your user for input control
+    RequestInput,
+    /// receiver to controller: input granted for this many seconds (1 to `MAX_GRANT_SECONDS`)
+    Granted { seconds: u32 },
+    /// receiver to controller: input refused, or control has ended (expiry, revoked, unpaired)
+    Ended,
+    /// receiver to controller: the receiver's screen size, for edge crossing
+    Screen { width: u32, height: u32 },
+}
+
+impl Message {
+    pub fn encode(&self) -> Result<Vec<u8>, ProtocolError> {
+        match self {
+            Message::Input(event) => event.encode(),
+            Message::Control(control) => {
+                control.validate()?;
+                let mut out = Vec::new();
+                match control {
+                    Control::Hello { name } => {
+                        out.push(TYPE_HELLO);
+                        out.push(name.len() as u8); // validated: at most 255 bytes
+                        out.extend_from_slice(name.as_bytes());
+                    }
+                    Control::Confirm => out.push(TYPE_CONFIRM),
+                    Control::RequestInput => out.push(TYPE_REQUEST_INPUT),
+                    Control::Granted { seconds } => {
+                        out.push(TYPE_GRANTED);
+                        out.extend_from_slice(&seconds.to_be_bytes());
+                    }
+                    Control::Ended => out.push(TYPE_ENDED),
+                    Control::Screen { width, height } => {
+                        out.push(TYPE_SCREEN);
+                        out.extend_from_slice(&width.to_be_bytes());
+                        out.extend_from_slice(&height.to_be_bytes());
+                    }
+                }
+                Ok(out)
+            }
+        }
+    }
+
+    /// Decode one message. Never panics, whatever the bytes.
+    pub fn decode(bytes: &[u8]) -> Result<Message, ProtocolError> {
+        let message_type = *bytes.first().ok_or(ProtocolError::Empty)?;
+        if message_type < FIRST_CONTROL_TYPE {
+            return Event::decode(bytes).map(Message::Input);
+        }
+        let body = &bytes[1..];
+        let exact = |expected: usize| {
+            if bytes.len() == expected {
+                Ok(())
+            } else {
+                Err(ProtocolError::WrongLength {
+                    event_type: message_type,
+                    expected,
+                    actual: bytes.len(),
+                })
+            }
+        };
+        let control = match message_type {
+            TYPE_HELLO => {
+                let length = usize::from(*body.first().ok_or(ProtocolError::WrongLength {
+                    event_type: message_type,
+                    expected: 2,
+                    actual: bytes.len(),
+                })?);
+                exact(2 + length)?;
+                let name = std::str::from_utf8(&body[1..])
+                    .map_err(|_| ProtocolError::InvalidName)?
+                    .to_owned();
+                Control::Hello { name }
+            }
+            TYPE_CONFIRM => {
+                exact(1)?;
+                Control::Confirm
+            }
+            TYPE_REQUEST_INPUT => {
+                exact(1)?;
+                Control::RequestInput
+            }
+            TYPE_GRANTED => {
+                exact(5)?;
+                Control::Granted {
+                    seconds: u32::from_be_bytes(body[..4].try_into().expect("length checked")),
+                }
+            }
+            TYPE_ENDED => {
+                exact(1)?;
+                Control::Ended
+            }
+            TYPE_SCREEN => {
+                exact(9)?;
+                Control::Screen {
+                    width: u32::from_be_bytes(body[..4].try_into().expect("length checked")),
+                    height: u32::from_be_bytes(body[4..8].try_into().expect("length checked")),
+                }
+            }
+            other => return Err(ProtocolError::UnknownEventType(other)),
+        };
+        control.validate()?;
+        Ok(Message::Control(control))
+    }
+}
+
+impl Control {
+    fn validate(&self) -> Result<(), ProtocolError> {
+        match self {
+            Control::Hello { name } => {
+                if name.is_empty() || name.len() > MAX_NAME_BYTES.min(255) {
+                    return Err(ProtocolError::InvalidName);
+                }
+            }
+            Control::Granted { seconds } => {
+                if !(1..=MAX_GRANT_SECONDS).contains(seconds) {
+                    return Err(ProtocolError::OutOfRange {
+                        field: "seconds",
+                        value: i64::from(*seconds),
+                    });
+                }
+            }
+            Control::Screen { width, height } => {
+                for (field, value) in [("width", *width), ("height", *height)] {
+                    if !(2..=MAX_SCREEN_SIDE).contains(&value) {
+                        return Err(ProtocolError::OutOfRange {
+                            field,
+                            value: i64::from(value),
+                        });
+                    }
+                }
+            }
+            Control::Confirm | Control::RequestInput | Control::Ended => {}
+        }
+        Ok(())
+    }
+}

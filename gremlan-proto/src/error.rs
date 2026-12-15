@@ -24,6 +24,8 @@ pub enum ProtocolError {
     InvalidEdge(u8),
     /// a scroll axis byte was not vertical or horizontal
     InvalidAxis(u8),
+    /// a device name was empty, too long or not valid UTF-8
+    InvalidName,
 }
 
 impl Display for ProtocolError {
@@ -44,6 +46,7 @@ impl Display for ProtocolError {
             Self::InvalidState(s) => write!(f, "invalid key or button state: `{s}`"),
             Self::InvalidEdge(e) => write!(f, "invalid screen edge: `{e}`"),
             Self::InvalidAxis(a) => write!(f, "invalid scroll axis: `{a}`"),
+            Self::InvalidName => write!(f, "invalid device name"),
         }
     }
 }
