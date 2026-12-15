@@ -10,7 +10,7 @@ their results up to that date; its "not yet tried" cells won't be run. v1 is tes
 
 | Feature | PC -> T490s | PC -> Acer | Notes |
 |---|---|---|---|
-| Workspace unit tests (`scripts/test-linux.sh`) | tested 2026-12-15, 213/213 (after `9ed6a6b`) | tested 2026-12-15, 194/194 | Fedora 44 kernel 7.3.4; Ubuntu 26.04.1 kernel 7.0.0. Static musl binaries built on the PC |
+| Workspace unit tests (`scripts/test-linux.sh`) | tested 2026-12-15, 216/216 (after `0898756`) | tested 2026-12-15, 194/194 | Fedora 44 kernel 7.3.4; Ubuntu 26.04.1 kernel 7.0.0. Static musl binaries built on the PC |
 | uinput device created and classified (`inject_demo`) | tested 2026-12-15: ID_INPUT_MOUSE + KEYBOARD, removed on exit | tested 2026-12-15: same | before the fix both showed a `js0` joystick handler |
 | uinput cursor visibly moves (`inject_demo`) | tested 2026-12-15: square traced, seen by Hamza | not yet confirmed by a person | run over SSH; needs someone watching the screen |
 | Windows capture alone (`capture_print` example) | — | — | PC only: not yet tried by a person (hooks install and remove cleanly, 2026-12-15, run by Claude) |
@@ -20,7 +20,7 @@ their results up to that date; its "not yet tried" cells won't be run. v1 is tes
 | Input: mouse movement | tested 2026-12-15: worked (Hamza) | not yet tried | first real run, `gremlan control` -> `gremlan receive` |
 | Input: keyboard, letters and modifiers | tested 2026-12-15: worked (Hamza; which keys not noted) | not yet tried | layouts not checked |
 | Input: edge crossing and hotkey | tested 2026-12-15 (after `ff4aab2`): cross, return by edge, cross again; hotkey returns input and keeps the connection (Hamza) | not yet tried | first run: return ended the session, fixed in `ff4aab2` |
-| Input: kill switch (Ctrl+Alt+Shift+K) ends control and disconnects | not yet tried | — | |
+| Input: kill switch (Ctrl+Alt+Shift+K) ends control and disconnects | tested 2026-12-15 (`0898756`): control ends, `gremlan control` exits, reconnecting asks "allow?" again (Hamza) | — | pressing it with the pointer on the PC not separately noted |
 | Input: edge needs held keys (`gremlan settings edge`), each side its own | not yet tried | not yet tried | unit and local-TCP tests only |
 | Input: expired grant stops input | not yet tried | not yet tried | |
 | Pairing and pinned keys | tested 2026-12-15: same code on both screens; each saved the other's key; T490s allows the PC input, the PC allows the T490s nothing; both lists `0600`/owner-only | not yet tried | port 4250: Fedora's FedoraWorkstation zone allows TCP 1025-65535 |

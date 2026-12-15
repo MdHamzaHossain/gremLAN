@@ -13,7 +13,7 @@ the machine being controlled, and nothing travels unencrypted.
 > machines, but the commands that join them have not run between two machines yet. Progress is
 > tracked in [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md).
 
-**209 tests pass on the Windows PC and 213 on the Linux laptop** (Fedora 44),
+**212 tests pass on the Windows PC and 216 on the Linux laptop** (Fedora 44),
 and every security rule has been broken on purpose once to see a test fail.
 
 ## Features
@@ -22,7 +22,7 @@ and every security rule has been broken on purpose once to see a test fail.
 |---|---|
 | Windows PC controls a Linux laptop's mouse and keyboard (tested on GNOME, Wayland) | Capture and injection built and tested on the machines; network link in progress |
 | Cross by the screen edge, or with a hotkey (Ctrl+Alt+Shift+G) that always brings input back | Built; tested PC -> T490s (cross, return by edge, cross again, hotkey) |
-| Kill switch (Ctrl+Alt+Shift+K): input back at once, connection closed, the laptop must allow again | Built, unit-tested; not yet run between machines |
+| Kill switch (Ctrl+Alt+Shift+K): input back at once, connection closed, the laptop must allow again | Built; tested PC -> T490s |
 | Each machine chooses its own edges: cross on touch, or only while chosen keys are held; hotkey changeable (`gremlan settings`) | Built, unit-tested; not yet run between machines |
 | Pairing by a 6-digit code compared on both screens; device keys pinned | Built, tested over local TCP |
 | Per-device permissions (input, clipboard, files, each separate) and a time-limited input grant | Built, tested |
