@@ -11,6 +11,14 @@ gremLAN is original code. These projects shaped it; each idea is listed with whe
 - Scroll measured in 120ths of a notch (`gremlan-proto`).
 - Low-level keyboard and mouse hooks on a dedicated thread that swallow events while forwarding
   them (`input-capture`, Windows).
+- Trust as a list of authorized peer key fingerprints kept by the listening machine, shown to
+  people as a fingerprint to compare (`gremlan-trust`). Lan Mouse pins DTLS certificates; we pin
+  Noise static keys.
+
+## The Noise Protocol Framework (public domain) - https://noiseprotocol.org/noise.html
+- The XX handshake, the prologue to bind our protocol version, and channel binding through the
+  handshake hash, which our pairing code is derived from (`gremlan-trust`). Implemented by the
+  `snow` crate (Apache-2.0 / MIT, see THIRD_PARTY_LICENSES).
 
 ## Deskflow (GPL-2.0, Synergy lineage) - https://github.com/deskflow/deskflow
 Ideas only, never code (D-3).

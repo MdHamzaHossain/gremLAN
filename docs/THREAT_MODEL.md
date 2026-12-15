@@ -60,6 +60,18 @@ These are requirements for task 4, each with the finding that produced it.
 7. **Key file permissions:** owner-only on Linux (`0600`), and an explicit owner-only DACL on
    Windows rather than the inherited profile ACL (F10).
 
+## Built so far (task 4, channel)
+`gremlan-trust/src/channel.rs`, 24 tests in `gremlan-trust/tests/channel.rs`, three deliberate
+breaks caught (pin check off, frame check off, channel continuing after a failure).
+- T1, T2: only a pinned key gets a channel; the dialling side checks the answering side's key
+  before revealing its own.
+- T3: replayed, reordered, altered and previous-session messages fail to decrypt, and the channel
+  is dead after the first failure.
+- Frames are 1 to 4,096 bytes, checked before the body is read.
+- Protocol version is bound in the handshake prologue.
+- Known property of XX: the answering machine (laptop) reveals its public key to anyone who
+  connects. A public key is not a secret, but it lets someone on the LAN recognise the device.
+
 ## Not covered (known limits)
 - **The lock screen.** A device with a valid input grant can type into the laptop's lock screen
   (password guesses), and reach anything the lock screen allows. `[QUESTION]` refuse input while
