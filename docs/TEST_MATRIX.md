@@ -27,8 +27,8 @@ their results up to that date; its "not yet tried" cells won't be run. v1 is tes
 | Capability refused by receiver | not yet tried | not yet tried | |
 | Clipboard portal on the laptop (probe, not gremLAN itself) | tested 2026-12-16, GNOME 50.6: RemoteDesktop v2 session with no devices (`types 0`) + Clipboard v1; after Hamza allowed the dialog: read (32 bytes), write (pasted "gremLAN portal probe"), new copy noticed (`SelectionOwnerChanged`, not owner) | — | probe removed afterwards |
 | Clipboard text: shortcut both ways, `send`/`get` on the PC | tested 2026-12-16 PC -> T490s (re-paired with clipboard both ways, GNOME dialog allowed) | — | |
-| Clipboard `send` on the laptop | failing 2026-12-16 (os error 11, non-blocking pipe); fixed in `09e94a2`, retest | — | |
-| Clipboard auto mode, KeePassXC copy refused, no dialog on restart | not yet tried | — | no restore token was saved after the first dialog: expect the dialog again |
+| Clipboard `send` on the laptop | tested 2026-12-16 after the fix in `09e94a2` (failed before: os error 11, non-blocking pipe) | — | |
+| Clipboard auto mode, KeePassXC copy refused, no dialog on restart | not yet tried | — | after a restart still no restore token saved: GNOME gave none |
 | PC clipboard backend (read, write, secret marks, size cap) | tested 2026-12-16 on the PC: `cargo test -p gremlan-clipboard --test windows -- --ignored` | n/a | |
 | File send and folder browse | not yet tried | not yet tried | |
 | Manual connect by IP | not yet tried | not yet tried | |
