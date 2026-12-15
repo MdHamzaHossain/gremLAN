@@ -36,7 +36,8 @@ their results up to that date; its "not yet tried" cells won't be run. v1 is tes
 | Clipboard portal after the review fixes (`2306539`, D-43 `69cbb92`) | — | tested 2026-12-16 (receive restarted on the new binary; auto mode and secret test) | |
 | Shared folder: PC lists and downloads the laptop's (`ls`, `download`) | tested 2026-12-16 (Hamza) | tested 2026-12-16 (serving) | re-paired with folder access, `share` set on both |
 | Shared folder: PC makes a folder and uploads with modify; laptop's log shows it (version 1) | tested 2026-12-16 | tested 2026-12-16 (log: made folder, uploaded version 1) | |
-| Shared folder: replace (version 2), delete, nested `mkdir a/b/c` (`4c67bfb`) | not yet tried | not yet tried | needs the PC binary rebuilt after `4c67bfb` |
+| Shared folder: `upload --replace` | tested 2026-12-16 | tested 2026-12-16 (log: replaced, version 2) | |
+| Shared folder: delete, nested `mkdir a/b/c` (`4c67bfb`) | not yet tried | not yet tried | needs the PC binary rebuilt after `4c67bfb` |
 | Shared folder: laptop uses the PC's folder (from `gremlan receive`) | not yet tried | not yet tried | |
 | Shared folder: read-only device refused a change | not yet tried | not yet tried | |
 | Shared folder: Bangla and emoji names both ways; a folder uploaded and downloaded whole | not yet tried | not yet tried | |
