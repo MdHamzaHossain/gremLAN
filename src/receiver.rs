@@ -9,7 +9,8 @@
 //!
 //! What ends a session: the connection closing or failing, a malformed or unexpected message,
 //! or `RECEIVE_TIMEOUT` of silence (the controller sends `KeepAlive` when idle). Whenever control
-//! ends, every held key is released and the controller is told `Ended`.
+//! ends, every held key is released. Whenever a grant ends (expired, replaced, session over), its
+//! holder is told `Ended`; `Leave` only gives up control for now, and the grant stays.
 
 use std::collections::HashMap;
 use std::net::{TcpListener, TcpStream};
@@ -133,7 +134,7 @@ impl Receiver {
     pub fn tick(&self, now: Instant) {
         let locked = self.lock.is_locked();
         let mut state = self.lock_state();
-        let before = state.gate.controller();
+        let before = state.gate.grant_session();
         let mut release = state.gate.tick(now);
         release |= state.gate.set_locked(locked);
         if release {
@@ -167,7 +168,7 @@ impl Receiver {
         let result = self.read_loop(&mut reader, peer, session);
 
         let mut state = self.lock_state();
-        let before = state.gate.controller();
+        let before = state.gate.grant_session();
         if state.gate.session_ended(session) {
             release_all(&mut state);
         }
@@ -196,7 +197,7 @@ impl Receiver {
 
     fn on_input(&self, peer: PublicKey, session: SessionId, event: Event) {
         let mut state = self.lock_state();
-        let before = state.gate.controller();
+        let before = state.gate.grant_session();
         match state
             .gate
             .decide(&self.store, peer, session, event, Instant::now())
@@ -228,7 +229,7 @@ impl Receiver {
             None
         };
         let mut state = self.lock_state();
-        let before = state.gate.controller();
+        let before = state.gate.grant_session();
         let reply = match answer {
             Some(duration) => {
                 match state
@@ -258,12 +259,12 @@ impl Receiver {
         }
     }
 
-    /// After anything that may change who is in control: tell a controller that lost control,
-    /// and update the indicator.
-    fn after_change(&self, state: &mut State, before: Option<(PublicKey, SessionId)>) {
-        let now = state.gate.controller();
-        if let Some((_, old_session)) = before {
-            if now.map(|(_, s)| s) != Some(old_session) {
+    /// After anything that may change who is in control: tell a session that lost its grant
+    /// (expired, replaced, ended), and update the indicator. Leaving by `Leave` keeps the grant,
+    /// so it is not told anything and may cross again.
+    fn after_change(&self, state: &mut State, before: Option<SessionId>) {
+        if let Some(old_session) = before {
+            if state.gate.grant_session() != Some(old_session) {
                 if let Some(writer) = state.writers.get_mut(&old_session) {
                     let _ = send(writer, Control::Ended);
                 }

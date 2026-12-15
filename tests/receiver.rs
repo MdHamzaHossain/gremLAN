@@ -296,6 +296,53 @@ fn an_expired_grant_releases_keys_and_tells_the_pc() {
     assert_eq!(laptop.shown.last(), Some(None));
 }
 
+/// Crossing back to the PC (`Leave`) gives up control for now, not the grant: the PC must be able
+/// to cross again. Found on the first real run, when returning ended the whole session.
+#[test]
+fn leaving_keeps_the_grant_and_the_pc_can_enter_again() {
+    let (laptop, pc) = setup(input_only(), Some(HOUR));
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, MOVE);
+    send_input(&mut granted, Event::Leave);
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, KEY_A);
+    wait_until("move, leave, key", || {
+        laptop.recorder.injected() == [MOVE, Event::Leave, KEY_A]
+    });
+    // Asking again gets an answer, and nothing came before it: no `Ended` was sent on `Leave`.
+    send(&mut granted, Message::Control(Control::RequestInput));
+    assert_eq!(
+        next_control(&mut granted),
+        Control::Granted { seconds: 3600 }
+    );
+}
+
+/// The other half: a grant that expires while the PC is back on its own screen must still be
+/// reported, or the PC would cross later and swallow input that the laptop refuses.
+#[test]
+fn a_grant_expiring_after_leave_still_tells_the_pc() {
+    let (laptop, pc) = setup(input_only(), Some(HOUR));
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, Event::Leave);
+    wait_until("leave", || laptop.recorder.injected() == [Event::Leave]);
+    // Nothing waiting yet (so the `Ended` below can only come from the expiry).
+    send(&mut granted, Message::Control(Control::RequestInput));
+    assert_eq!(
+        next_control(&mut granted),
+        Control::Granted { seconds: 3600 }
+    );
+    laptop.receiver.tick(Instant::now() + 2 * HOUR);
+    // Asked again after the expiry: `Ended` must come first, then the new answer.
+    send(&mut granted, Message::Control(Control::RequestInput));
+    assert_eq!(next_control(&mut granted), Control::Ended);
+    assert_eq!(
+        next_control(&mut granted),
+        Control::Granted { seconds: 3600 }
+    );
+}
+
 #[test]
 fn a_dropped_connection_releases_held_keys() {
     let (laptop, pc) = setup(input_only(), Some(HOUR));

@@ -157,6 +157,12 @@ impl InputGate {
         self.controller
     }
 
+    /// The session holding the grant, if any. Unlike `controller`, this stays after `Leave`:
+    /// the holder may cross again until the grant ends.
+    pub fn grant_session(&self) -> Option<SessionId> {
+        self.grant.map(|grant| grant.session)
+    }
+
     /// Who controls this machine right now, for the on-screen indicator.
     pub fn controlled_by(&self) -> Option<PublicKey> {
         self.controller.map(|(device, _)| device)
