@@ -33,16 +33,25 @@ Each row names the test that proves it, or "planned".
 | T3 | Recorded messages replayed, in the same or a new session | Noise transport nonces: a repeated or reordered message fails to decrypt. A new session has new keys, so old messages are noise | planned: `a_replayed_message_is_rejected`, `a_message_from_an_old_session_is_rejected` |
 | T4 | Paired clipboard-only device (teammate) sends input | Receiver checks the sender's capabilities on every message, not the sender's claim | planned: `input_without_the_input_capability_is_refused` |
 | T5 | Input continues after the grant expires, or the controller vanishes mid-drag | Grant has an expiry checked per message; on expiry or disconnect the receiver releases all keys | planned: `an_expired_grant_stops_input`, release tests exist in `input-injection` |
-| T6 | Two controllers at once | Only one device may hold an input grant at a time; a second is refused while the first is active | planned |
+| T6 | Two controllers at once | Only one device holds an input grant at a time. A second device's request is asked of the laptop's user like any other; if they allow it, the first grant ends and its PC is told (`Ended`), so there is never more than one | `a_second_granted_pc_ends_the_first_ones_control` |
 | T7 | Malformed or oversized messages crash or confuse the receiver | Strict decoding (`gremlan-proto`), length-bounded frames | 20 tests in `gremlan-proto/tests/event.rs` |
 | T8 | Input reaches the kernel (Magic SysRq reboot) | Receiver drops non-modifier keys from a SysRq press until SysRq and Alt are both up, matching the kernel (D-16, D-19) | 9 tests in `input-injection/tests/translate.rs` |
 | T8b | Input reaches power or radio control (suspend on Fedora's power key, Wi-Fi off) | Receiver never injects or advertises power, sleep, suspend and radio keys (D-19) | `power_sleep_suspend_and_radio_keys_are_never_injected` |
-| T9 | Pairing intercepted (someone pairs as the PC during pairing) | Both screens show a short code derived from the handshake; the user confirms they match | planned |
+| T9 | Pairing intercepted (someone pairs as the PC during pairing) | Both screens show a 6-digit code derived from the handshake; the user confirms they match. A device in the middle runs two handshakes, so its two codes match only by chance: about 1 in a million per attempt, and it gets one attempt per pairing (the same strength as Bluetooth's numeric comparison) | `tests/pairing.rs` |
 | T10 | Key file or trust store read or changed by another local user | File permissions: owner-only on Linux, user profile on Windows | planned |
 | T11 | Captured keys leak on the PC: the PC sends keystrokes (passwords) to the wrong machine | Input only flows to a device the user crossed to, over its pinned channel | covered by T1/T2 |
 | T12 | Software on the PC injects input to drive the laptop | Injected events are never forwarded (`input-capture/src/windows.rs`) | manual (needs a person) |
-| T13 | A paired device reads a clipboard it shouldn't (passwords) | Each machine sends its clipboard only to a device it allowed `clipboard-out`, never while locked; the laptop answers a request only from the device its user granted input this session. A copy marked secret by a password manager, or from a program in `clipboard-ignore`, never leaves (D-36) | `a_pc_without_clipboard_out_cannot_read_it_even_while_in_control`, `a_pc_without_the_input_grant_cannot_ask_for_the_clipboard`, `a_locked_laptop_neither_gives_nor_takes_its_clipboard`, `a_secret_or_ignored_apps_clipboard_is_never_sent`, `the_pcs_clipboard_goes_only_to_a_laptop_with_clipboard_out_and_never_if_secret`, Windows marks: `gremlan-clipboard/tests/windows.rs` (run by hand) |
-| T14 | A paired device fills a clipboard it shouldn't, hoping the user pastes a command | Each machine writes only from a device it allowed `clipboard-in`, never while locked. Text only, at most 60,000 bytes, valid UTF-8, at most one text per 200 ms; a broken sequence ends the session | `a_pc_without_clipboard_in_cannot_write_it`, `laptop_text_is_refused_without_clipboard_in`, `broken_clipboard_pieces_end_the_session`, `gremlan-clipboard/tests/rules.rs` |
+| T13 | A paired device reads a clipboard it shouldn't (passwords) | Each machine sends its clipboard only to a device it allowed `clipboard-out`; the laptop never while locked (checked again after the read, which can take seconds); the laptop answers a request only from the device its user granted input this session. A copy marked secret by a password manager, or from a program in `clipboard-ignore`, never leaves (D-36) | `a_pc_without_clipboard_out_cannot_read_it_even_while_in_control`, `a_pc_without_the_input_grant_cannot_ask_for_the_clipboard`, `a_locked_laptop_neither_gives_nor_takes_its_clipboard`, `a_secret_or_ignored_apps_clipboard_is_never_sent`, `the_pcs_clipboard_goes_only_to_a_laptop_with_clipboard_out_and_never_if_secret`, Windows marks: `gremlan-clipboard/tests/windows.rs` (run by hand) |
+| T14 | A paired device fills a clipboard it shouldn't, hoping the user pastes a command | Each machine writes only from a device it allowed `clipboard-in`; the laptop never while locked. Text only, at most 60,000 bytes, valid UTF-8, at most one text per 200 ms; a broken sequence ends the session | `a_pc_without_clipboard_in_cannot_write_it`, `laptop_text_is_refused_without_clipboard_in`, `broken_clipboard_pieces_end_the_session`, `gremlan-clipboard/tests/rules.rs` |
+
+**The PC has no lock check (yet).** On the PC, gremLAN does not read whether Windows is locked.
+Its clipboard only leaves by the user's own action (shortcut, `send`, crossing), which can't
+happen at a locked PC; but a laptop allowed `clipboard-in` can fill the locked PC's clipboard
+(review 2026-12-16, Copilot). Planned with the window app.
+
+**A PC that stops reading is cut off.** The laptop writes to each PC from that session's own
+thread, through a queue of at most 64 messages; a PC that lets it fill is disconnected, so it can
+never hold up the grant clock or other PCs (`a_pc_that_stops_reading_does_not_freeze_the_laptop`).
 
 **Clipboard limits, stated plainly.** Secret marks are a courtesy: a password manager that sets
 none of them is caught only by the ignore list, and on the laptop the copying program's name is
@@ -55,7 +64,9 @@ These are requirements for task 4, each with the finding that produced it.
 1. **Pin the handshake's static key.** The receiver looks the peer up by the static public key
    Noise authenticated, never by a name or id the peer sends (threat-model F9).
 2. **A grant is a tuple:** (device key, capability, session, expiry), held by the receiver. Editing
-   the trust store or ending the session revokes it at once (F2).
+   the trust store or ending the session revokes it (F2). Ending the session takes effect at
+   once; `receive` reads the trust store when it starts, so an edit takes effect at its next
+   start (review 2026-12-16).
 3. **Input only after `Enter`.** The receiver refuses input from a granted device until it has
    sent `Enter` in this session, and sets "controlled by <device>" then; `Leave`, `ReleaseAll`,
    expiry and disconnect clear it. The visible indicator reads this state (F3, F8).

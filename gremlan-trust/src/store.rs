@@ -1,8 +1,9 @@
 //! The devices this machine has paired with, and what each may do here.
 //!
 //! The store is keyed by the device's public key, the one the Noise handshake authenticated
-//! (docs/THREAT_MODEL.md rule 1). It is consulted on every message, so editing it takes effect at
-//! once (rule 2).
+//! (docs/THREAT_MODEL.md rule 1). It is consulted on every message, so a change to the store a
+//! receiver holds takes effect at once (rule 2); `gremlan receive` loads the file when it
+//! starts.
 //!
 //! Text format, one device per line (`#` lines and blank lines are ignored):
 //! `<64 hex digits of the key> <capabilities> <name>`, capabilities being `none` or a
