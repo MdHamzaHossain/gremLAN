@@ -95,7 +95,7 @@ fn an_unpaired_device_is_refused() {
 #[test]
 fn a_device_paired_for_clipboard_only_cannot_type() {
     let phone = key();
-    let store = store_with(phone, Capabilities::none().with(Capability::Clipboard));
+    let store = store_with(phone, Capabilities::none().with(Capability::ClipboardIn));
     let mut gate = InputGate::new();
     let t0 = Instant::now();
     assert_eq!(
@@ -114,7 +114,7 @@ fn a_device_paired_for_clipboard_only_cannot_type() {
 fn removing_the_capability_stops_input_at_the_next_event_and_releases_keys() {
     let (mut gate, mut store, pc, t0) = in_control();
     gate.decide(&store, pc, S1, KEY_A, t0);
-    store.set_capabilities(&pc, Capabilities::none().with(Capability::Clipboard));
+    store.set_capabilities(&pc, Capabilities::none().with(Capability::ClipboardIn));
     assert_eq!(
         gate.decide(&store, pc, S1, MOVE, t0),
         refused_and_released(Refusal::NoCapability)

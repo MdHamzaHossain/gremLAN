@@ -7,8 +7,9 @@
 //!    user is asked whether the two codes match. A device in the middle would cause different
 //!    codes;
 //! 3. each side that says yes sends `Confirm`, then waits for the other's `Confirm`;
-//! 4. only when both said yes is the other device saved, the listening side with the
-//!    capabilities its user chose (input or none), the connecting side with none.
+//! 4. only when both said yes is the other device saved, with what this side's user allowed:
+//!    input (listening side only: the PC is never controlled in v1), and clipboard each way
+//!    (both sides, D-36).
 //!
 //! One attempt per run: any "no", mismatch, timeout or error saves nothing. The listener takes
 //! exactly one connection and closes.
@@ -30,6 +31,10 @@ pub trait PairingQuestions {
     fn codes_match(&self, code: &str, their_name: &str) -> bool;
     /// Listening side only: may this device control this machine's mouse and keyboard?
     fn allow_input(&self, their_name: &str) -> bool;
+    /// May this device put text into this machine's clipboard?
+    fn allow_clipboard_in(&self, their_name: &str) -> bool;
+    /// May this device receive this machine's clipboard?
+    fn allow_clipboard_out(&self, their_name: &str) -> bool;
 }
 
 /// A finished pairing: the other device, as now saved in `store`.
@@ -107,11 +112,16 @@ fn exchange<S: Read + Write>(
         other => return Err(format!("the other device did not confirm: {other:?}")),
     }
 
-    let capabilities = if listening && questions.allow_input(&their_name) {
-        Capabilities::none().with(Capability::Input)
-    } else {
-        Capabilities::none()
-    };
+    let mut capabilities = Capabilities::none();
+    if listening && questions.allow_input(&their_name) {
+        capabilities = capabilities.with(Capability::Input);
+    }
+    if questions.allow_clipboard_in(&their_name) {
+        capabilities = capabilities.with(Capability::ClipboardIn);
+    }
+    if questions.allow_clipboard_out(&their_name) {
+        capabilities = capabilities.with(Capability::ClipboardOut);
+    }
     updated.set_capabilities(&peer, capabilities);
     *store = updated;
     Ok(Paired {

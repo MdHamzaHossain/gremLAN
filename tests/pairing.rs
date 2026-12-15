@@ -11,6 +11,8 @@ use gremlan_trust::{Capability, DeviceKey, PublicKey, TrustStore};
 struct Answers {
     codes_match: bool,
     allow_input: bool,
+    clipboard_in: bool,
+    clipboard_out: bool,
     shown: Arc<Mutex<Vec<(String, String)>>>,
 }
 
@@ -19,8 +21,16 @@ impl Answers {
         Self {
             codes_match,
             allow_input,
+            clipboard_in: false,
+            clipboard_out: false,
             shown: Arc::default(),
         }
+    }
+
+    fn clipboard(mut self, clipboard_in: bool, clipboard_out: bool) -> Self {
+        self.clipboard_in = clipboard_in;
+        self.clipboard_out = clipboard_out;
+        self
     }
 }
 
@@ -34,6 +44,12 @@ impl PairingQuestions for Answers {
     }
     fn allow_input(&self, _their_name: &str) -> bool {
         self.allow_input
+    }
+    fn allow_clipboard_in(&self, _their_name: &str) -> bool {
+        self.clipboard_in
+    }
+    fn allow_clipboard_out(&self, _their_name: &str) -> bool {
+        self.clipboard_out
     }
 }
 
@@ -179,4 +195,28 @@ fn a_peer_that_answers_anything_but_confirm_gets_nothing_saved() {
     assert!(result.is_err());
     assert_eq!(store, TrustStore::new());
     drop(channel);
+}
+
+#[test]
+fn each_side_chooses_clipboard_each_way_and_the_pc_never_grants_input() {
+    // The laptop takes text from the PC but keeps its own; the PC shares both ways.
+    let laptop = Answers::new(true, true).clipboard(true, false);
+    let pc = Answers::new(true, true).clipboard(true, true);
+    let outcome = pair(laptop, pc, "PC");
+    let (laptop_store, pc_key) = (&outcome.laptop_store, &outcome.pc_key);
+    assert!(laptop_store.allows(pc_key, Capability::ClipboardIn));
+    assert!(!laptop_store.allows(pc_key, Capability::ClipboardOut));
+    let (pc_store, laptop_key) = (&outcome.pc_store, &outcome.laptop_key);
+    assert!(pc_store.allows(laptop_key, Capability::ClipboardIn));
+    assert!(pc_store.allows(laptop_key, Capability::ClipboardOut));
+    // Even though the PC's user said yes to everything, the connecting side gives no input.
+    assert!(!pc_store.allows(laptop_key, Capability::Input));
+}
+
+#[test]
+fn saying_no_to_the_clipboard_saves_no_clipboard_permission() {
+    let outcome = pair(Answers::new(true, true), Answers::new(true, false), "PC");
+    let laptop_store = &outcome.laptop_store;
+    assert!(!laptop_store.allows(&outcome.pc_key, Capability::ClipboardIn));
+    assert!(!laptop_store.allows(&outcome.pc_key, Capability::ClipboardOut));
 }

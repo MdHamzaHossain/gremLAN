@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use gremlan::controller::{self, Granted};
 use gremlan::receiver::{GrantPrompt, Indicator, Injector, LockState, Receiver};
-use gremlan_proto::{Control, Edge, Event, Message, State};
+use gremlan_clipboard::{Clipboard, Copied};
+use gremlan_proto::{Control, Edge, Event, Message, NoClipboard, State};
 use gremlan_trust::{Capabilities, Capability, DeviceKey, TrustStore};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,6 +68,27 @@ impl LockState for Lock {
     }
 }
 
+/// A clipboard in memory: what it holds, and every text written to it.
+#[derive(Clone, Default)]
+struct FakeClipboard(Arc<Mutex<(Copied, Vec<String>)>>);
+impl FakeClipboard {
+    fn holding(copied: Copied) -> Self {
+        Self(Arc::new(Mutex::new((copied, Vec::new()))))
+    }
+    fn written(&self) -> Vec<String> {
+        self.0.lock().unwrap().1.clone()
+    }
+}
+impl Clipboard for FakeClipboard {
+    fn read(&mut self) -> Result<Copied, String> {
+        Ok(self.0.lock().unwrap().0.clone())
+    }
+    fn write(&mut self, text: &str) -> Result<(), String> {
+        self.0.lock().unwrap().1.push(text.to_owned());
+        Ok(())
+    }
+}
+
 #[derive(Clone, Default)]
 struct Shown(Arc<Mutex<Vec<Option<String>>>>);
 impl Shown {
@@ -87,6 +109,7 @@ struct Laptop {
     asked: Arc<AtomicU32>,
     locked: Arc<AtomicBool>,
     shown: Shown,
+    clipboard: FakeClipboard,
 }
 
 struct Pc {
@@ -137,6 +160,24 @@ fn start_laptop_with_edge(
     answer: Option<Duration>,
     edge_keys: Vec<u16>,
 ) -> Laptop {
+    start_laptop_with(
+        key,
+        store,
+        answer,
+        edge_keys,
+        FakeClipboard::default(),
+        false,
+    )
+}
+
+fn start_laptop_with(
+    key: DeviceKey,
+    store: TrustStore,
+    answer: Option<Duration>,
+    edge_keys: Vec<u16>,
+    clipboard: FakeClipboard,
+    clipboard_auto: bool,
+) -> Laptop {
     let recorder = Recorder::default();
     let asked = Arc::new(AtomicU32::new(0));
     let locked = Arc::new(AtomicBool::new(false));
@@ -152,7 +193,12 @@ fn start_laptop_with_edge(
             Box::new(shown.clone()),
         )
         .with_receive_timeout(Duration::from_millis(500))
-        .with_edge_keys(edge_keys),
+        .with_edge_keys(edge_keys)
+        .with_clipboard(
+            Box::new(clipboard.clone()),
+            clipboard_auto,
+            vec!["keepass.exe".into()],
+        ),
     );
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -165,6 +211,7 @@ fn start_laptop_with_edge(
         asked,
         locked,
         shown,
+        clipboard,
     }
 }
 
@@ -255,7 +302,10 @@ fn an_unpaired_pc_cannot_connect() {
 
 #[test]
 fn a_pc_paired_without_input_is_refused_without_asking_the_user() {
-    let (laptop, pc) = setup(Capabilities::none().with(Capability::Clipboard), Some(HOUR));
+    let (laptop, pc) = setup(
+        Capabilities::none().with(Capability::ClipboardIn),
+        Some(HOUR),
+    );
     let error = connect(&laptop, &pc).err().unwrap();
     assert!(error.contains("refused"), "{error}");
     assert_eq!(laptop.asked.load(Ordering::SeqCst), 0);
@@ -467,4 +517,278 @@ fn a_second_granted_pc_ends_the_first_ones_control() {
     wait_until("second moves", || laptop.recorder.injected().len() == 2);
     assert_eq!(laptop.recorder.injected(), [KEY_A, MOVE]);
     assert_eq!(laptop.shown.last(), Some(Some("other PC".into())));
+}
+
+// ---------------- clipboard (D-36), the laptop's side
+
+fn clipboard_setup(capabilities: Capabilities, holds: &str, auto: bool) -> (Laptop, Pc) {
+    let laptop_key = DeviceKey::generate().unwrap();
+    let pc = pc_pinning(&laptop_key);
+    let mut store = TrustStore::new();
+    store.pair(pc.key.public(), "PC", capabilities).unwrap();
+    let clipboard = FakeClipboard::holding(Copied {
+        text: Some(holds.into()),
+        ..Copied::default()
+    });
+    let laptop = start_laptop_with(laptop_key, store, Some(HOUR), Vec::new(), clipboard, auto);
+    (laptop, pc)
+}
+
+fn with(capabilities: &[Capability]) -> Capabilities {
+    capabilities
+        .iter()
+        .fold(Capabilities::none(), |all, c| all.with(*c))
+}
+
+fn send_clipboard(granted: &mut Granted, text: &str) {
+    for control in gremlan_clipboard::pieces(text) {
+        send(granted, Message::Control(control));
+    }
+}
+
+/// The next clipboard answer: the whole text, or why there is none.
+fn next_clipboard(granted: &mut Granted) -> Result<String, NoClipboard> {
+    let mut assembler = gremlan_clipboard::Assembler::new();
+    loop {
+        match next_control(granted) {
+            Control::ClipboardStart { length } => assembler.start(length).unwrap(),
+            Control::ClipboardData { bytes } => {
+                if let Some(text) = assembler.data(&bytes, Instant::now()).unwrap() {
+                    return Ok(text);
+                }
+            }
+            Control::NoClipboard { reason } => return Err(reason),
+            other => panic!("expected clipboard, got {other:?}"),
+        }
+    }
+}
+
+/// Proves nothing is waiting for the PC: the answer to a fresh request comes first.
+fn nothing_waiting(granted: &mut Granted) {
+    send(granted, Message::Control(Control::RequestInput));
+    assert_eq!(next_control(granted), Control::Granted { seconds: 3600 });
+}
+
+#[test]
+fn a_pc_with_clipboard_in_writes_the_laptops_clipboard() {
+    let (laptop, pc) = clipboard_setup(
+        with(&[Capability::Input, Capability::ClipboardIn]),
+        "",
+        false,
+    );
+    let mut granted = connect(&laptop, &pc).unwrap();
+    let long = "লেখা ".repeat(4_000); // 52 KB: several pieces
+    send_clipboard(&mut granted, &long);
+    wait_until("written", || laptop.clipboard.written() == [long.clone()]);
+    nothing_waiting(&mut granted);
+}
+
+#[test]
+fn a_pc_without_clipboard_in_cannot_write_it() {
+    let (laptop, pc) = clipboard_setup(
+        with(&[Capability::Input, Capability::ClipboardOut]),
+        "",
+        false,
+    );
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_clipboard(&mut granted, "rm -rf ~");
+    assert_eq!(next_clipboard(&mut granted), Err(NoClipboard::NotAllowed));
+    assert!(laptop.clipboard.written().is_empty());
+}
+
+#[test]
+fn a_granted_pc_with_clipboard_out_gets_the_laptops_clipboard() {
+    let (laptop, pc) = clipboard_setup(
+        with(&[Capability::Input, Capability::ClipboardOut]),
+        "from the laptop",
+        false,
+    );
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send(&mut granted, Message::Control(Control::ClipboardRequest));
+    assert_eq!(next_clipboard(&mut granted), Ok("from the laptop".into()));
+}
+
+#[test]
+fn a_pc_without_clipboard_out_cannot_read_it_even_while_in_control() {
+    let (laptop, pc) = clipboard_setup(
+        with(&[Capability::Input, Capability::ClipboardIn]),
+        "secret plans",
+        false,
+    );
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    send(&mut granted, Message::Control(Control::ClipboardRequest));
+    assert_eq!(next_clipboard(&mut granted), Err(NoClipboard::NotAllowed));
+}
+
+#[test]
+fn a_pc_without_the_input_grant_cannot_ask_for_the_clipboard() {
+    // clipboard-out but the user said no to control: the PC may not read the clipboard unseen.
+    let laptop_key = DeviceKey::generate().unwrap();
+    let pc = pc_pinning(&laptop_key);
+    let mut store = TrustStore::new();
+    store
+        .pair(
+            pc.key.public(),
+            "PC",
+            with(&[Capability::Input, Capability::ClipboardOut]),
+        )
+        .unwrap();
+    let clipboard = FakeClipboard::holding(Copied {
+        text: Some("secret plans".into()),
+        ..Copied::default()
+    });
+    let laptop = start_laptop_with(laptop_key, store, None, Vec::new(), clipboard, false);
+    let stream = std::net::TcpStream::connect(laptop.address).unwrap();
+    let channel =
+        gremlan_trust::Channel::connect(stream, &pc.key, |peer| pc.store.is_paired(peer)).unwrap();
+    let (mut reader, mut writer) = channel.split().unwrap();
+    let mut read = || match Message::decode(&reader.receive().unwrap()).unwrap() {
+        Message::Control(control) => control,
+        other => panic!("{other:?}"),
+    };
+    assert!(matches!(read(), Control::Screen { .. }));
+    assert!(matches!(read(), Control::EdgeKeys { .. }));
+    let request = Message::Control(Control::ClipboardRequest)
+        .encode()
+        .unwrap();
+    writer.send(&request).unwrap();
+    assert_eq!(
+        read(),
+        Control::NoClipboard {
+            reason: NoClipboard::NotAllowed
+        }
+    );
+}
+
+#[test]
+fn a_locked_laptop_neither_gives_nor_takes_its_clipboard() {
+    let all = with(&[
+        Capability::Input,
+        Capability::ClipboardIn,
+        Capability::ClipboardOut,
+    ]);
+    let (laptop, pc) = clipboard_setup(all, "from the laptop", false);
+    let mut granted = connect(&laptop, &pc).unwrap();
+    laptop.locked.store(true, Ordering::SeqCst);
+    send(&mut granted, Message::Control(Control::ClipboardRequest));
+    assert_eq!(next_clipboard(&mut granted), Err(NoClipboard::Locked));
+    send_clipboard(&mut granted, "typed while locked");
+    assert_eq!(next_clipboard(&mut granted), Err(NoClipboard::Locked));
+    assert!(laptop.clipboard.written().is_empty());
+}
+
+#[test]
+fn a_secret_or_ignored_apps_clipboard_is_never_sent() {
+    let all = with(&[Capability::Input, Capability::ClipboardOut]);
+    for copied in [
+        Copied {
+            text: Some("hunter2".into()),
+            sensitive: true,
+            app: None,
+        },
+        Copied {
+            text: Some("hunter2".into()),
+            sensitive: false,
+            app: Some("KeePass.exe".into()),
+        },
+    ] {
+        let laptop_key = DeviceKey::generate().unwrap();
+        let pc = pc_pinning(&laptop_key);
+        let mut store = TrustStore::new();
+        store.pair(pc.key.public(), "PC", all).unwrap();
+        let laptop = start_laptop_with(
+            laptop_key,
+            store,
+            Some(HOUR),
+            Vec::new(),
+            FakeClipboard::holding(copied),
+            false,
+        );
+        let mut granted = connect(&laptop, &pc).unwrap();
+        send(&mut granted, Message::Control(Control::ClipboardRequest));
+        assert_eq!(next_clipboard(&mut granted), Err(NoClipboard::Sensitive));
+    }
+}
+
+#[test]
+fn in_auto_mode_crossing_back_brings_the_laptops_clipboard() {
+    let (laptop, pc) = clipboard_setup(
+        with(&[Capability::Input, Capability::ClipboardOut]),
+        "copied on the laptop",
+        true,
+    );
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, Event::Leave);
+    assert_eq!(
+        next_clipboard(&mut granted),
+        Ok("copied on the laptop".into())
+    );
+}
+
+#[test]
+fn in_manual_mode_crossing_back_sends_nothing() {
+    let (laptop, pc) = clipboard_setup(
+        with(&[Capability::Input, Capability::ClipboardOut]),
+        "copied on the laptop",
+        false,
+    );
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, Event::Leave);
+    wait_until("leave", || laptop.recorder.injected() == [Event::Leave]);
+    nothing_waiting(&mut granted);
+}
+
+#[test]
+fn in_auto_mode_without_clipboard_out_crossing_back_sends_nothing() {
+    let (laptop, pc) = clipboard_setup(with(&[Capability::Input]), "copied on the laptop", true);
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, Event::Leave);
+    wait_until("leave", || laptop.recorder.injected() == [Event::Leave]);
+    nothing_waiting(&mut granted);
+}
+
+#[test]
+fn the_terminals_send_reaches_only_devices_allowed_to_receive() {
+    let (laptop, pc) = clipboard_setup(
+        with(&[Capability::Input, Capability::ClipboardOut]),
+        "typed send",
+        false,
+    );
+    let mut granted = connect(&laptop, &pc).unwrap();
+    let lines = laptop.receiver.send_clipboard_to_all();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(next_clipboard(&mut granted), Ok("typed send".into()));
+
+    let (laptop, pc) = clipboard_setup(with(&[Capability::Input]), "typed send", false);
+    let mut granted = connect(&laptop, &pc).unwrap();
+    let lines = laptop.receiver.send_clipboard_to_all();
+    assert!(lines[0].contains("no connected device"), "{lines:?}");
+    nothing_waiting(&mut granted);
+}
+
+#[test]
+fn broken_clipboard_pieces_end_the_session() {
+    let (laptop, pc) = clipboard_setup(
+        with(&[Capability::Input, Capability::ClipboardIn]),
+        "",
+        false,
+    );
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send(
+        &mut granted,
+        Message::Control(Control::ClipboardData {
+            bytes: b"no start".to_vec(),
+        }),
+    );
+    // The grant ends with the session (so the PC hears `Ended`), then the connection closes.
+    assert_eq!(next_control(&mut granted), Control::Ended);
+    assert!(
+        granted.reader.receive().is_err(),
+        "the session should have ended"
+    );
+    assert!(laptop.clipboard.written().is_empty());
 }

@@ -394,6 +394,7 @@ dependencies = [
 name = "gremlan"
 version = "0.1.0"
 dependencies = [
+ "gremlan-clipboard",
  "gremlan-proto",
  "gremlan-trust",
  "input-capture",
@@ -404,6 +405,9 @@ dependencies = [
 [[package]]
 name = "gremlan-clipboard"
 version = "0.1.0"
+dependencies = [
+ "gremlan-proto",
+]
 
 [[package]]
 name = "gremlan-files"

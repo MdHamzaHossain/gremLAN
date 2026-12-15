@@ -1,8 +1,8 @@
 //! Tests for `gremlan-proto/src/message.rs`: control messages and the shared message type.
 
 use gremlan_proto::{
-    Control, Edge, Event, Message, ProtocolError, State, MAX_EDGE_KEYS, MAX_GRANT_SECONDS,
-    MAX_SCREEN_SIDE,
+    Control, Edge, Event, Message, NoClipboard, ProtocolError, State, MAX_CLIPBOARD_BYTES,
+    MAX_CLIPBOARD_CHUNK, MAX_EDGE_KEYS, MAX_GRANT_SECONDS, MAX_SCREEN_SIDE,
 };
 
 fn round_trip(message: Message) {
@@ -37,6 +37,21 @@ fn every_control_message_survives_encoding() {
         Control::EdgeKeys { keys: vec![29] },
         Control::EdgeKeys {
             keys: vec![1, 29, 42, 0xff],
+        },
+        Control::ClipboardStart { length: 1 },
+        Control::ClipboardStart {
+            length: MAX_CLIPBOARD_BYTES as u32,
+        },
+        Control::ClipboardData { bytes: vec![b'x'] },
+        Control::ClipboardData {
+            bytes: vec![0xff; MAX_CLIPBOARD_CHUNK], // UTF-8 is checked when whole, not per piece
+        },
+        Control::ClipboardRequest,
+        Control::NoClipboard {
+            reason: NoClipboard::NotAllowed,
+        },
+        Control::NoClipboard {
+            reason: NoClipboard::Locked,
         },
     ] {
         round_trip(Message::Control(control));
@@ -76,6 +91,11 @@ fn control_messages_with_wrong_lengths_are_refused() {
         vec![0x47, 1, 0],                  // EdgeKeys one byte short
         vec![0x47, 1, 0, 29, 0],           // EdgeKeys one byte long
         vec![0x47, 0, 0],                  // no keys, but a trailing byte
+        vec![0x48, 0, 0, 1],               // ClipboardStart one byte short
+        vec![0x48, 0, 0, 0, 1, 0],         // ClipboardStart one byte long
+        vec![0x4a, 0],                     // ClipboardRequest with a trailing byte
+        vec![0x4b],                        // NoClipboard without its reason
+        vec![0x4b, 1, 0],                  // NoClipboard with a trailing byte
     ] {
         assert!(
             matches!(
@@ -89,7 +109,7 @@ fn control_messages_with_wrong_lengths_are_refused() {
 
 #[test]
 fn unknown_control_types_are_refused() {
-    for message_type in [0x07u8, 0x3f, 0x48, 0x80, 0xff] {
+    for message_type in [0x07u8, 0x3f, 0x4c, 0x80, 0xff] {
         assert!(
             Message::decode(&[message_type]).is_err(),
             "{message_type:#x}"
@@ -196,5 +216,36 @@ fn five_error() -> ProtocolError {
     ProtocolError::OutOfRange {
         field: "keys",
         value: 5,
+    }
+}
+
+#[test]
+fn clipboard_sizes_outside_the_limits_and_unknown_reasons_are_refused() {
+    for length in [0u32, MAX_CLIPBOARD_BYTES as u32 + 1, u32::MAX] {
+        let mut bytes = vec![0x48];
+        bytes.extend_from_slice(&length.to_be_bytes());
+        assert!(
+            matches!(
+                Message::decode(&bytes),
+                Err(ProtocolError::OutOfRange {
+                    field: "length",
+                    ..
+                })
+            ),
+            "{length}"
+        );
+    }
+    // a piece with no text, and one over the limit
+    assert!(Message::decode(&[0x49]).is_err());
+    let mut too_big = vec![0x49];
+    too_big.extend(vec![b'x'; MAX_CLIPBOARD_CHUNK + 1]);
+    assert!(Message::decode(&too_big).is_err());
+    assert!(Message::Control(Control::ClipboardData {
+        bytes: vec![b'x'; MAX_CLIPBOARD_CHUNK + 1]
+    })
+    .encode()
+    .is_err());
+    for reason in [0u8, 7, 0xff] {
+        assert!(Message::decode(&[0x4b, reason]).is_err(), "{reason}");
     }
 }

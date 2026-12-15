@@ -16,6 +16,7 @@ edition = "2021"
 license = "GPL-3.0-or-later"
 
 [dependencies]
+gremlan-clipboard = { path = "gremlan-clipboard" }
 gremlan-proto = { path = "gremlan-proto" }
 gremlan-trust = { path = "gremlan-trust" }
 

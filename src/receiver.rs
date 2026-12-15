@@ -11,6 +11,13 @@
 //! or `RECEIVE_TIMEOUT` of silence (the controller sends `KeepAlive` when idle). Whenever control
 //! ends, every held key is released. Whenever a grant ends (expired, replaced, session over), its
 //! holder is told `Ended`; `Leave` only gives up control for now, and the grant stays.
+//!
+//! Clipboard (D-36), decided here for this machine's clipboard:
+//! - text is written only from a device with `clipboard-in`, never while locked;
+//! - this clipboard is sent only to a device with `clipboard-out`, never while locked, never if
+//!   it looks secret (`gremlan_clipboard::outgoing`); a device may *ask* for it only while it
+//!   holds the input grant, so a paired device can't read it at any time unseen;
+//! - in auto mode it is sent when the controller crosses back (`Leave`).
 
 use std::collections::HashMap;
 use std::net::{TcpListener, TcpStream};
@@ -18,7 +25,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use gremlan_proto::{Control, Event, Message};
+use gremlan_clipboard::{Assembler, Clipboard};
+use gremlan_proto::{Control, Event, Message, NoClipboard};
 use gremlan_trust::{
     Capability, Channel, ChannelReader, ChannelWriter, Decision, DeviceKey, InputGate, PublicKey,
     SessionId, TrustStore,
@@ -66,6 +74,12 @@ pub struct Receiver {
     receive_timeout: Duration,
     /// keys to hold while crossing out of this screen, told to each controller (D-32)
     edge_keys: Vec<u16>,
+    /// this machine's clipboard, if sharing is set up; its own lock, never held with `state`'s
+    clipboard: Option<Mutex<Box<dyn Clipboard>>>,
+    /// send this clipboard when the controller crosses back (`clipboard = auto`)
+    clipboard_auto: bool,
+    /// programs whose copies are never sent (`clipboard-ignore`)
+    ignored_apps: Vec<String>,
 }
 
 struct State {
@@ -73,6 +87,8 @@ struct State {
     injector: Box<dyn Injector>,
     indicator: Box<dyn Indicator>,
     writers: HashMap<SessionId, ChannelWriter<TcpStream>>,
+    /// who is at the other end of each session
+    peers: HashMap<SessionId, PublicKey>,
     /// last controller the indicator showed
     shown: Option<PublicKey>,
 }
@@ -98,12 +114,30 @@ impl Receiver {
                 injector,
                 indicator,
                 writers: HashMap::new(),
+                peers: HashMap::new(),
                 shown: None,
             }),
             next_session: AtomicU64::new(1),
             receive_timeout: RECEIVE_TIMEOUT,
             edge_keys: Vec::new(),
+            clipboard: None,
+            clipboard_auto: false,
+            ignored_apps: Vec::new(),
         }
+    }
+
+    /// Share this machine's clipboard (D-36). `auto`: send it when the controller crosses back.
+    /// Without this, clipboard messages are answered `Unavailable`.
+    pub fn with_clipboard(
+        mut self,
+        clipboard: Box<dyn Clipboard>,
+        auto: bool,
+        ignored_apps: Vec<String>,
+    ) -> Self {
+        self.clipboard = Some(Mutex::new(clipboard));
+        self.clipboard_auto = auto;
+        self.ignored_apps = ignored_apps;
+        self
     }
 
     /// Ask controllers to cross back out of this screen only while these keys are held (this
@@ -179,7 +213,11 @@ impl Receiver {
                 keys: self.edge_keys.clone(),
             },
         )?;
-        self.lock_state().writers.insert(session, writer);
+        {
+            let mut state = self.lock_state();
+            state.writers.insert(session, writer);
+            state.peers.insert(session, peer);
+        }
 
         let result = self.read_loop(&mut reader, peer, session);
 
@@ -190,6 +228,7 @@ impl Receiver {
         }
         self.after_change(&mut state, before);
         state.writers.remove(&session);
+        state.peers.remove(&session);
         result
     }
 
@@ -199,22 +238,173 @@ impl Receiver {
         peer: PublicKey,
         session: SessionId,
     ) -> Result<(), String> {
+        let mut incoming = Assembler::new();
         loop {
             let bytes = reader.receive().map_err(|e| e.to_string())?;
             let message = Message::decode(&bytes).map_err(|e| e.to_string())?;
             match message {
-                Message::Input(event) => self.on_input(peer, session, event),
+                Message::Input(event) => {
+                    let left = self.on_input(peer, session, event);
+                    if left && self.clipboard_auto {
+                        let _ = self.send_clipboard(peer, session, false);
+                    }
+                }
                 Message::Control(Control::RequestInput) => self.on_request(peer, session)?,
                 Message::Control(Control::KeepAlive) => {}
+                Message::Control(Control::ClipboardStart { length }) => incoming.start(length)?,
+                Message::Control(Control::ClipboardData { bytes }) => {
+                    if let Some(text) = incoming.data(&bytes, Instant::now())? {
+                        self.on_clipboard_text(peer, session, &text);
+                    }
+                }
+                Message::Control(Control::ClipboardRequest) => {
+                    self.on_clipboard_request(peer, session)
+                }
+                Message::Control(Control::NoClipboard { reason }) => println!(
+                    "{} sent no clipboard: {}",
+                    self.name_of(&peer),
+                    gremlan_clipboard::describe(reason)
+                ),
                 Message::Control(other) => return Err(format!("unexpected message: {other:?}")),
             }
         }
     }
 
-    fn on_input(&self, peer: PublicKey, session: SessionId, event: Event) {
+    /// Send this clipboard to every connected device allowed to receive it (the terminal's
+    /// `send`). Returns one line per device for the terminal.
+    pub fn send_clipboard_to_all(&self) -> Vec<String> {
+        let sessions: Vec<(SessionId, PublicKey)> = self
+            .lock_state()
+            .peers
+            .iter()
+            .map(|(session, peer)| (*session, *peer))
+            .filter(|(_, peer)| self.store.allows(peer, Capability::ClipboardOut))
+            .collect();
+        if sessions.is_empty() {
+            return vec!["no connected device may receive this clipboard".into()];
+        }
+        sessions
+            .into_iter()
+            .map(
+                |(session, peer)| match self.send_clipboard(peer, session, true) {
+                    Ok(bytes) => format!("sent {bytes} bytes to {}", self.name_of(&peer)),
+                    Err(reason) => format!(
+                        "not sent to {}: {}",
+                        self.name_of(&peer),
+                        gremlan_clipboard::describe(reason)
+                    ),
+                },
+            )
+            .collect()
+    }
+
+    fn on_clipboard_text(&self, peer: PublicKey, session: SessionId, text: &str) {
+        let refused = if !self.store.allows(&peer, Capability::ClipboardIn) {
+            Some(NoClipboard::NotAllowed)
+        } else if self.lock.is_locked() {
+            Some(NoClipboard::Locked)
+        } else {
+            match &self.clipboard {
+                None => Some(NoClipboard::Unavailable),
+                Some(clipboard) => match lock(clipboard).write(text) {
+                    Ok(()) => {
+                        println!(
+                            "Clipboard from {}: {} bytes",
+                            self.name_of(&peer),
+                            text.len()
+                        );
+                        None
+                    }
+                    Err(error) => {
+                        eprintln!("could not write the clipboard: {error}");
+                        Some(NoClipboard::Unavailable)
+                    }
+                },
+            }
+        };
+        if let Some(reason) = refused {
+            self.send_to(session, &[Control::NoClipboard { reason }]);
+        }
+    }
+
+    fn on_clipboard_request(&self, peer: PublicKey, session: SessionId) {
+        let holds_grant = self.lock_state().gate.grant_session() == Some(session);
+        if holds_grant {
+            let _ = self.send_clipboard(peer, session, true);
+        } else {
+            self.send_to(
+                session,
+                &[Control::NoClipboard {
+                    reason: NoClipboard::NotAllowed,
+                }],
+            );
+        }
+    }
+
+    /// Send this clipboard to `peer` in `session`, if the rules allow. `answer`: a refusal is
+    /// sent back too (it was asked for, or the user typed `send`); otherwise a refusal is only
+    /// printed. Returns the bytes sent, or why none were.
+    fn send_clipboard(
+        &self,
+        peer: PublicKey,
+        session: SessionId,
+        answer: bool,
+    ) -> Result<usize, NoClipboard> {
+        let result = self.read_outgoing(&peer);
+        match &result {
+            Ok(text) => self.send_to(session, &gremlan_clipboard::pieces(text)),
+            Err(reason) if answer => {
+                self.send_to(session, &[Control::NoClipboard { reason: *reason }])
+            }
+            Err(NoClipboard::Empty) => {}
+            Err(reason) => println!(
+                "Clipboard not sent to {}: {}",
+                self.name_of(&peer),
+                gremlan_clipboard::describe(*reason)
+            ),
+        }
+        result.map(|text| text.len())
+    }
+
+    fn read_outgoing(&self, peer: &PublicKey) -> Result<String, NoClipboard> {
+        if !self.store.allows(peer, Capability::ClipboardOut) {
+            return Err(NoClipboard::NotAllowed);
+        }
+        if self.lock.is_locked() {
+            return Err(NoClipboard::Locked);
+        }
+        let clipboard = self.clipboard.as_ref().ok_or(NoClipboard::Unavailable)?;
+        let copied = lock(clipboard).read().map_err(|error| {
+            eprintln!("could not read the clipboard: {error}");
+            NoClipboard::Unavailable
+        })?;
+        gremlan_clipboard::outgoing(&copied, &self.ignored_apps).map(str::to_owned)
+    }
+
+    /// Send messages to one session, all under one lock so nothing comes between them.
+    fn send_to(&self, session: SessionId, controls: &[Control]) {
+        let mut state = self.lock_state();
+        if let Some(writer) = state.writers.get_mut(&session) {
+            for control in controls {
+                if send(writer, control.clone()).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn name_of(&self, peer: &PublicKey) -> String {
+        self.store
+            .device(peer)
+            .map(|device| device.name.clone())
+            .unwrap_or_default()
+    }
+
+    /// Returns true if this was a `Leave` that was let through (the controller crossed back).
+    fn on_input(&self, peer: PublicKey, session: SessionId, event: Event) -> bool {
         let mut state = self.lock_state();
         let before = state.gate.grant_session();
-        match state
+        let left = match state
             .gate
             .decide(&self.store, peer, session, event, Instant::now())
         {
@@ -222,14 +412,19 @@ impl Receiver {
                 if let Err(error) = state.injector.inject(event) {
                     eprintln!("could not inject input: {error}");
                 }
+                event == Event::Leave
             }
-            Decision::Accept => {}
+            Decision::Accept => false,
             Decision::Refuse {
                 release_all: true, ..
-            } => release_all(&mut state),
-            Decision::Refuse { .. } => {}
-        }
+            } => {
+                release_all(&mut state);
+                false
+            }
+            Decision::Refuse { .. } => false,
+        };
         self.after_change(&mut state, before);
+        left
     }
 
     fn on_request(&self, peer: PublicKey, session: SessionId) -> Result<(), String> {
@@ -301,6 +496,12 @@ impl Receiver {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+fn lock(clipboard: &Mutex<Box<dyn Clipboard>>) -> MutexGuard<'_, Box<dyn Clipboard>> {
+    clipboard
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn release_all(state: &mut State) {

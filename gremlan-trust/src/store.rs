@@ -6,7 +6,7 @@
 //!
 //! Text format, one device per line (`#` lines and blank lines are ignored):
 //! `<64 hex digits of the key> <capabilities> <name>`, capabilities being `none` or a
-//! comma-separated subset of `input,clipboard,files`. Any malformed line rejects the whole file:
+//! comma-separated subset of `input,clipboard-in,clipboard-out,files`. Any malformed line rejects the whole file:
 //! a half-read trust list could grant something nobody chose.
 
 use std::collections::BTreeMap;
@@ -23,17 +23,26 @@ pub const MAX_NAME_LEN: usize = 64;
 pub enum Capability {
     /// may control the mouse and keyboard, once the user also gives a time-limited grant
     Input,
-    Clipboard,
+    /// may put text into this machine's clipboard (D-36)
+    ClipboardIn,
+    /// may receive this machine's clipboard (D-36)
+    ClipboardOut,
     Files,
 }
 
 impl Capability {
-    const ALL: [Capability; 3] = [Capability::Input, Capability::Clipboard, Capability::Files];
+    const ALL: [Capability; 4] = [
+        Capability::Input,
+        Capability::ClipboardIn,
+        Capability::ClipboardOut,
+        Capability::Files,
+    ];
 
     fn name(self) -> &'static str {
         match self {
             Self::Input => "input",
-            Self::Clipboard => "clipboard",
+            Self::ClipboardIn => "clipboard-in",
+            Self::ClipboardOut => "clipboard-out",
             Self::Files => "files",
         }
     }
@@ -43,7 +52,8 @@ impl Capability {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Capabilities {
     input: bool,
-    clipboard: bool,
+    clipboard_in: bool,
+    clipboard_out: bool,
     files: bool,
 }
 
@@ -65,7 +75,8 @@ impl Capabilities {
     pub fn allows(&self, capability: Capability) -> bool {
         match capability {
             Capability::Input => self.input,
-            Capability::Clipboard => self.clipboard,
+            Capability::ClipboardIn => self.clipboard_in,
+            Capability::ClipboardOut => self.clipboard_out,
             Capability::Files => self.files,
         }
     }
@@ -73,7 +84,8 @@ impl Capabilities {
     fn slot(&mut self, capability: Capability) -> &mut bool {
         match capability {
             Capability::Input => &mut self.input,
-            Capability::Clipboard => &mut self.clipboard,
+            Capability::ClipboardIn => &mut self.clipboard_in,
+            Capability::ClipboardOut => &mut self.clipboard_out,
             Capability::Files => &mut self.files,
         }
     }
@@ -181,7 +193,7 @@ impl TrustStore {
     pub fn to_text(&self) -> String {
         let mut text = String::from(
             "# gremLAN paired devices. One per line: key, capabilities, name.\n\
-             # Capabilities: none, or any of input,clipboard,files separated by commas.\n",
+             # Capabilities: none, or any of input,clipboard-in,clipboard-out,files, by commas.\n",
         );
         for (key, device) in &self.devices {
             let hex = to_hex(key.as_bytes());

@@ -3,12 +3,19 @@
 //!
 //! The PC also only talks to a key it pinned when pairing: an impostor at the laptop's address
 //! is refused before the PC reveals its own key (`Channel::connect`).
+//!
+//! The PC's own clipboard rules (D-36) are here too, so they hold whatever the laptop does:
+//! laptop text is written only if the PC allows the laptop `clipboard-in` (`LaptopMessages`);
+//! the PC's text leaves only to a laptop with `clipboard-out` (`clipboard_for`).
 
 use std::net::{SocketAddr, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use gremlan_proto::{Control, Message};
-use gremlan_trust::{Channel, ChannelReader, ChannelWriter, DeviceKey, TrustStore};
+use gremlan_clipboard::{Assembler, Clipboard};
+use gremlan_proto::{Control, Message, NoClipboard};
+use gremlan_trust::{
+    Capability, Channel, ChannelReader, ChannelWriter, DeviceKey, PublicKey, TrustStore,
+};
 
 /// How long to wait for the laptop to accept the TCP connection.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -29,6 +36,8 @@ pub struct Granted {
     pub edge_keys: Vec<u16>,
     pub seconds: u32,
     pub laptop_name: String,
+    /// the laptop's key, as the handshake checked it
+    pub laptop: PublicKey,
 }
 
 /// Connect, check the laptop's key, read its screen size and edge keys, and ask for input.
@@ -48,6 +57,7 @@ pub fn request_control(
         |peer| store.is_paired(peer),
     )
     .map_err(|e| e.to_string())?;
+    let laptop = *channel.peer();
     let laptop_name = store
         .device(channel.peer())
         .map(|device| device.name.clone())
@@ -77,7 +87,95 @@ pub fn request_control(
         edge_keys,
         seconds,
         laptop_name,
+        laptop,
     })
+}
+
+/// What a message from the laptop meant, for the PC's reader thread.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FromLaptop {
+    /// control is over
+    Ended,
+    /// laptop text was written to the PC's clipboard (bytes)
+    Clipboard(usize),
+    /// laptop text arrived and was not used, and why
+    Refused(NoClipboard),
+    /// the laptop answered that it sent no clipboard, and why
+    NoClipboard(NoClipboard),
+    /// nothing to do
+    Nothing,
+}
+
+/// Reads the laptop's messages on the PC.
+pub struct LaptopMessages {
+    laptop: PublicKey,
+    incoming: Assembler,
+}
+
+impl LaptopMessages {
+    pub fn new(laptop: PublicKey) -> Self {
+        Self {
+            laptop,
+            incoming: Assembler::new(),
+        }
+    }
+
+    /// An error means the laptop broke the protocol: the PC ends the session.
+    pub fn on_message(
+        &mut self,
+        bytes: &[u8],
+        store: &TrustStore,
+        clipboard: Option<&mut (dyn Clipboard + '_)>,
+    ) -> Result<FromLaptop, String> {
+        let control = match Message::decode(bytes).map_err(|e| e.to_string())? {
+            Message::Control(control) => control,
+            Message::Input(event) => return Err(format!("the laptop sent input: {event:?}")),
+        };
+        Ok(match control {
+            Control::Ended => FromLaptop::Ended,
+            Control::ClipboardStart { length } => {
+                self.incoming.start(length)?;
+                FromLaptop::Nothing
+            }
+            Control::ClipboardData { bytes } => {
+                match self.incoming.data(&bytes, Instant::now())? {
+                    None => FromLaptop::Nothing,
+                    Some(_) if !store.allows(&self.laptop, Capability::ClipboardIn) => {
+                        FromLaptop::Refused(NoClipboard::NotAllowed)
+                    }
+                    Some(text) => match clipboard.map(|c| c.write(&text)) {
+                        Some(Ok(())) => FromLaptop::Clipboard(text.len()),
+                        Some(Err(error)) => {
+                            eprintln!("could not write the clipboard: {error}");
+                            FromLaptop::Refused(NoClipboard::Unavailable)
+                        }
+                        None => FromLaptop::Refused(NoClipboard::Unavailable),
+                    },
+                }
+            }
+            Control::NoClipboard { reason } => FromLaptop::NoClipboard(reason),
+            // v1: the PC's clipboard is never read on the laptop's request.
+            Control::ClipboardRequest | Control::KeepAlive => FromLaptop::Nothing,
+            other => return Err(format!("unexpected message from the laptop: {other:?}")),
+        })
+    }
+}
+
+/// The messages that send the PC's clipboard to `laptop`, or why it may not go.
+pub fn clipboard_for(
+    laptop: &PublicKey,
+    store: &TrustStore,
+    clipboard: &mut dyn Clipboard,
+    ignored_apps: &[String],
+) -> Result<Vec<Control>, NoClipboard> {
+    if !store.allows(laptop, Capability::ClipboardOut) {
+        return Err(NoClipboard::NotAllowed);
+    }
+    let copied = clipboard.read().map_err(|error| {
+        eprintln!("could not read the clipboard: {error}");
+        NoClipboard::Unavailable
+    })?;
+    gremlan_clipboard::outgoing(&copied, ignored_apps).map(gremlan_clipboard::pieces)
 }
 
 fn receive_control(channel: &mut Channel<TcpStream>) -> Result<Control, String> {

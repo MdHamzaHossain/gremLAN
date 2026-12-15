@@ -151,6 +151,19 @@ impl PairingQuestions for Terminal {
              (You will still be asked each time it connects.)"
         ))
     }
+
+    fn allow_clipboard_in(&self, their_name: &str) -> bool {
+        ask_yes_no(&format!(
+            "Allow \"{their_name}\" to put text into this machine's clipboard?"
+        ))
+    }
+
+    fn allow_clipboard_out(&self, their_name: &str) -> bool {
+        ask_yes_no(&format!(
+            "Allow \"{their_name}\" to receive this machine's clipboard? (Text a password \
+             manager marks as secret is never sent.)"
+        ))
+    }
 }
 
 fn ask_yes_no(question: &str) -> bool {

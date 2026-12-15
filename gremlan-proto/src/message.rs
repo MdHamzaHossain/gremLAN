@@ -24,6 +24,12 @@ pub const MAX_SCREEN_SIDE: u32 = 65_536;
 /// Most keys in an edge rule (and in a hotkey, by the settings file's rule). Four is a big hand.
 pub const MAX_EDGE_KEYS: usize = 4;
 
+/// Largest clipboard text, in bytes of UTF-8 (D-36). Bigger copies are refused, never cut.
+pub const MAX_CLIPBOARD_BYTES: usize = 60_000;
+
+/// Largest piece of clipboard text in one message: fits a 4,096-byte channel frame (D-22).
+pub const MAX_CLIPBOARD_CHUNK: usize = 4_000;
+
 const TYPE_HELLO: u8 = 0x40;
 const TYPE_CONFIRM: u8 = 0x41;
 const TYPE_REQUEST_INPUT: u8 = 0x42;
@@ -32,6 +38,10 @@ const TYPE_ENDED: u8 = 0x44;
 const TYPE_SCREEN: u8 = 0x45;
 const TYPE_KEEP_ALIVE: u8 = 0x46;
 const TYPE_EDGE_KEYS: u8 = 0x47;
+const TYPE_CLIPBOARD_START: u8 = 0x48;
+const TYPE_CLIPBOARD_DATA: u8 = 0x49;
+const TYPE_CLIPBOARD_REQUEST: u8 = 0x4a;
+const TYPE_NO_CLIPBOARD: u8 = 0x4b;
 
 /// The first control type byte; everything below is an input event.
 const FIRST_CONTROL_TYPE: u8 = TYPE_HELLO;
@@ -64,6 +74,48 @@ pub enum Control {
     /// each machine decides how its own edges behave. At most `MAX_EDGE_KEYS`, each a key code
     /// (`KEY_CODES`), none twice.
     EdgeKeys { keys: Vec<u16> },
+    /// either way: clipboard text of `length` bytes follows in `ClipboardData` pieces (1 to
+    /// `MAX_CLIPBOARD_BYTES`). Whether it is used is the receiving machine's decision.
+    ClipboardStart { length: u32 },
+    /// either way: the next piece of the text announced by `ClipboardStart` (1 to
+    /// `MAX_CLIPBOARD_CHUNK` bytes; UTF-8 is checked once the text is whole)
+    ClipboardData { bytes: Vec<u8> },
+    /// either way: please send me your clipboard
+    ClipboardRequest,
+    /// either way: no clipboard text was sent, and why
+    NoClipboard { reason: NoClipboard },
+}
+
+/// Why no clipboard text was sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoClipboard {
+    /// the asking device may not receive this clipboard
+    NotAllowed = 1,
+    /// the clipboard is empty or holds no text
+    Empty = 2,
+    /// a password manager marked it secret, or it came from a suppressed app
+    Sensitive = 3,
+    /// over `MAX_CLIPBOARD_BYTES`
+    TooLarge = 4,
+    /// the clipboard could not be read
+    Unavailable = 5,
+    /// the machine is locked
+    Locked = 6,
+}
+
+impl NoClipboard {
+    const ALL: [NoClipboard; 6] = [
+        Self::NotAllowed,
+        Self::Empty,
+        Self::Sensitive,
+        Self::TooLarge,
+        Self::Unavailable,
+        Self::Locked,
+    ];
+
+    fn from_byte(byte: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|reason| *reason as u8 == byte)
+    }
 }
 
 impl Message {
@@ -91,6 +143,19 @@ impl Message {
                         out.push(TYPE_SCREEN);
                         out.extend_from_slice(&width.to_be_bytes());
                         out.extend_from_slice(&height.to_be_bytes());
+                    }
+                    Control::ClipboardStart { length } => {
+                        out.push(TYPE_CLIPBOARD_START);
+                        out.extend_from_slice(&length.to_be_bytes());
+                    }
+                    Control::ClipboardData { bytes } => {
+                        out.push(TYPE_CLIPBOARD_DATA);
+                        out.extend_from_slice(bytes);
+                    }
+                    Control::ClipboardRequest => out.push(TYPE_CLIPBOARD_REQUEST),
+                    Control::NoClipboard { reason } => {
+                        out.push(TYPE_NO_CLIPBOARD);
+                        out.push(*reason as u8);
                     }
                     Control::EdgeKeys { keys } => {
                         out.push(TYPE_EDGE_KEYS);
@@ -187,6 +252,29 @@ impl Message {
                         .collect(),
                 }
             }
+            TYPE_CLIPBOARD_START => {
+                exact(5)?;
+                Control::ClipboardStart {
+                    length: u32::from_be_bytes(body[..4].try_into().expect("length checked")),
+                }
+            }
+            // Any length from 1 byte of text up; `validate` bounds it.
+            TYPE_CLIPBOARD_DATA => Control::ClipboardData {
+                bytes: body.to_vec(),
+            },
+            TYPE_CLIPBOARD_REQUEST => {
+                exact(1)?;
+                Control::ClipboardRequest
+            }
+            TYPE_NO_CLIPBOARD => {
+                exact(2)?;
+                Control::NoClipboard {
+                    reason: NoClipboard::from_byte(body[0]).ok_or(ProtocolError::OutOfRange {
+                        field: "reason",
+                        value: i64::from(body[0]),
+                    })?,
+                }
+            }
             other => return Err(ProtocolError::UnknownEventType(other)),
         };
         control.validate()?;
@@ -239,7 +327,28 @@ impl Control {
                     }
                 }
             }
-            Control::Confirm | Control::RequestInput | Control::Ended | Control::KeepAlive => {}
+            Control::ClipboardStart { length } => {
+                if !(1..=MAX_CLIPBOARD_BYTES as u32).contains(length) {
+                    return Err(ProtocolError::OutOfRange {
+                        field: "length",
+                        value: i64::from(*length),
+                    });
+                }
+            }
+            Control::ClipboardData { bytes } => {
+                if !(1..=MAX_CLIPBOARD_CHUNK).contains(&bytes.len()) {
+                    return Err(ProtocolError::OutOfRange {
+                        field: "piece",
+                        value: bytes.len() as i64,
+                    });
+                }
+            }
+            Control::Confirm
+            | Control::RequestInput
+            | Control::Ended
+            | Control::KeepAlive
+            | Control::ClipboardRequest
+            | Control::NoClipboard { .. } => {}
         }
         Ok(())
     }

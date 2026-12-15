@@ -17,7 +17,12 @@ fn pairing_alone_allows_nothing() {
     let mut store = TrustStore::new();
     store.pair(pc, "PC", Capabilities::none()).unwrap();
     assert!(store.is_paired(&pc));
-    for capability in [Capability::Input, Capability::Clipboard, Capability::Files] {
+    for capability in [
+        Capability::Input,
+        Capability::ClipboardIn,
+        Capability::ClipboardOut,
+        Capability::Files,
+    ] {
         assert!(!store.allows(&pc, capability));
     }
 }
@@ -27,9 +32,9 @@ fn each_capability_is_granted_separately() {
     let pc = key();
     let mut store = TrustStore::new();
     store
-        .pair(pc, "PC", Capabilities::none().with(Capability::Clipboard))
+        .pair(pc, "PC", Capabilities::none().with(Capability::ClipboardIn))
         .unwrap();
-    assert!(store.allows(&pc, Capability::Clipboard));
+    assert!(store.allows(&pc, Capability::ClipboardIn));
     assert!(!store.allows(&pc, Capability::Input));
     assert!(!store.allows(&pc, Capability::Files));
 }
@@ -55,7 +60,7 @@ fn the_list_survives_writing_and_reading_back() {
             key(),
             "T490s ল্যাপটপ 🐸",
             Capabilities::none()
-                .with(Capability::Clipboard)
+                .with(Capability::ClipboardIn)
                 .with(Capability::Files),
         )
         .unwrap();
@@ -70,7 +75,7 @@ fn a_hand_edited_list_with_comments_and_windows_line_ends_is_read() {
     let store = TrustStore::from_text(&text).unwrap();
     assert!(store.allows(&pc, Capability::Input));
     assert!(store.allows(&pc, Capability::Files));
-    assert!(!store.allows(&pc, Capability::Clipboard));
+    assert!(!store.allows(&pc, Capability::ClipboardIn));
     assert_eq!(store.device(&pc).unwrap().name, "PC");
 }
 
