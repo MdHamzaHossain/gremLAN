@@ -4,6 +4,7 @@ AGENTS.md
 notes/
 reviews/
 promptLog.md
+handover.md
 
 # Rust build output
 target/
