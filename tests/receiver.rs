@@ -961,3 +961,58 @@ fn a_pc_without_the_input_grant_cannot_fill_the_clipboard() {
     );
     assert!(laptop.clipboard.written().is_empty());
 }
+
+/// D-47 (Hamza, 2026-12-16): auto mode sends only a new copy. Crossing back without copying
+/// anything on the laptop leaves the PC's clipboard alone, and text that came from the PC is
+/// never sent back. Asking (the shortcut, `get`) always answers.
+#[test]
+fn in_auto_mode_crossing_back_sends_only_a_new_copy() {
+    let (laptop, pc) = clipboard_setup(
+        with(&[
+            Capability::Input,
+            Capability::ClipboardIn,
+            Capability::ClipboardOut,
+        ]),
+        "first",
+        true,
+    );
+    let hold = |text: &str| {
+        laptop.clipboard.0.lock().unwrap().0 = Copied {
+            text: Some(text.into()),
+            ..Copied::default()
+        }
+    };
+    let leaves = || {
+        laptop
+            .recorder
+            .injected()
+            .iter()
+            .filter(|e| **e == Event::Leave)
+            .count()
+    };
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, Event::Leave);
+    assert_eq!(next_clipboard(&mut granted), Ok("first".into()));
+
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, Event::Leave);
+    wait_until("second leave", || leaves() == 2);
+    nothing_waiting(&mut granted);
+
+    hold("second");
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, Event::Leave);
+    assert_eq!(next_clipboard(&mut granted), Ok("second".into()));
+
+    send_clipboard(&mut granted, "from the PC");
+    wait_until("written", || laptop.clipboard.written() == ["from the PC"]);
+    hold("from the PC");
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, Event::Leave);
+    wait_until("fourth leave", || leaves() == 4);
+    nothing_waiting(&mut granted);
+
+    send(&mut granted, Message::Control(Control::ClipboardRequest));
+    assert_eq!(next_clipboard(&mut granted), Ok("from the PC".into()));
+}

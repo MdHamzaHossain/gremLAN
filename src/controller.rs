@@ -16,7 +16,7 @@
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
-use gremlan_clipboard::{Assembler, Clipboard};
+use gremlan_clipboard::{Assembler, Clipboard, LastShared};
 use gremlan_files::{Access, Asker, Host};
 use gremlan_proto::{Control, Message, NoClipboard};
 use gremlan_trust::{
@@ -116,6 +116,7 @@ pub enum FromLaptop {
 pub struct LaptopMessages {
     laptop: PublicKey,
     incoming: Assembler,
+    last: LastShared,
 }
 
 impl LaptopMessages {
@@ -123,7 +124,14 @@ impl LaptopMessages {
         Self {
             laptop,
             incoming: Assembler::new(),
+            last: LastShared::default(),
         }
+    }
+
+    /// Note text written from the laptop here, so auto mode doesn't send it back (D-47).
+    pub fn with_last_shared(mut self, last: LastShared) -> Self {
+        self.last = last;
+        self
     }
 
     /// An error means the laptop broke the protocol: the PC ends the session.
@@ -150,7 +158,10 @@ impl LaptopMessages {
                         FromLaptop::Refused(NoClipboard::NotAllowed)
                     }
                     Some(text) => match clipboard.map(|c| c.write(&text)) {
-                        Some(Ok(())) => FromLaptop::Clipboard(text.len()),
+                        Some(Ok(())) => {
+                            self.last.remember(&text);
+                            FromLaptop::Clipboard(text.len())
+                        }
                         Some(Err(error)) => {
                             eprintln!("could not write the clipboard: {error}");
                             FromLaptop::Refused(NoClipboard::Unavailable)
@@ -174,6 +185,26 @@ pub fn clipboard_for(
     clipboard: &mut dyn Clipboard,
     ignored_apps: &[String],
 ) -> Result<Vec<Control>, NoClipboard> {
+    clipboard_to_send(
+        laptop,
+        store,
+        clipboard,
+        ignored_apps,
+        &LastShared::default(),
+        false,
+    )
+}
+
+/// `clipboard_for`, noting what is sent in `last`. With `only_new` (auto mode, D-47), text that
+/// is the same as what last crossed either way gives no messages (`Ok` and empty).
+pub fn clipboard_to_send(
+    laptop: &PublicKey,
+    store: &TrustStore,
+    clipboard: &mut dyn Clipboard,
+    ignored_apps: &[String],
+    last: &LastShared,
+    only_new: bool,
+) -> Result<Vec<Control>, NoClipboard> {
     if !store.allows(laptop, Capability::ClipboardOut) {
         return Err(NoClipboard::NotAllowed);
     }
@@ -181,7 +212,12 @@ pub fn clipboard_for(
         eprintln!("could not read the clipboard: {error}");
         NoClipboard::Unavailable
     })?;
-    gremlan_clipboard::outgoing(&copied, ignored_apps).map(gremlan_clipboard::pieces)
+    let text = gremlan_clipboard::outgoing(&copied, ignored_apps)?;
+    if only_new && !last.is_new(text) {
+        return Ok(Vec::new());
+    }
+    last.remember(text);
+    Ok(gremlan_clipboard::pieces(text))
 }
 
 /// How long the PC waits for each answer when it uses the laptop's folder.

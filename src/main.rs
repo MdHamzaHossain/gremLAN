@@ -825,6 +825,9 @@ fn control(args: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
 
     let ended = Arc::new(AtomicBool::new(false));
+    // What last crossed either way, shared by the reader (laptop text) and the sender (D-47).
+    let last_shared_out = gremlan_clipboard::LastShared::default();
+    let last_shared = last_shared_out.clone();
     let laptop = granted.laptop;
     let laptop_name = granted.laptop_name.clone();
     let mut reader = granted.reader;
@@ -834,7 +837,7 @@ fn control(args: &[String]) -> Result<(), String> {
         let store = store.clone();
         let name = laptop_name.clone();
         move || {
-            let mut messages = LaptopMessages::new(laptop);
+            let mut messages = LaptopMessages::new(laptop).with_last_shared(last_shared);
             let mut clipboard = WindowsClipboard;
             while let Ok(bytes) = reader.receive() {
                 match messages.on_message(&bytes, &store, Some(&mut clipboard)) {
@@ -882,12 +885,20 @@ fn control(args: &[String]) -> Result<(), String> {
     let folder_socket = Arc::new(std::sync::Mutex::new(None::<std::net::TcpStream>));
     let mut pc_clipboard = WindowsClipboard;
     // The PC's clipboard as messages for the laptop, or nothing (and why, printed).
-    let mut clipboard_out = |quiet_if_empty: bool| -> Vec<Message> {
-        match controller::clipboard_for(&laptop, &store, &mut pc_clipboard, &saved.clipboard_ignore)
-        {
+    // `auto`: a crossing in auto mode, which sends only a new copy (D-47) and says nothing
+    // about an empty clipboard.
+    let mut clipboard_out = |auto: bool| -> Vec<Message> {
+        match controller::clipboard_to_send(
+            &laptop,
+            &store,
+            &mut pc_clipboard,
+            &saved.clipboard_ignore,
+            &last_shared_out,
+            auto,
+        ) {
             Ok(pieces) => pieces.into_iter().map(Message::Control).collect(),
             Err(reason) => {
-                let quiet = quiet_if_empty && reason == gremlan_proto::NoClipboard::Empty;
+                let quiet = auto && reason == gremlan_proto::NoClipboard::Empty;
                 if !quiet {
                     println!("Clipboard not sent: {}", describe(reason));
                 }

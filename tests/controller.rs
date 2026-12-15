@@ -1,8 +1,8 @@
 //! Tests for the PC's own clipboard rules in `src/controller.rs` (D-36): what the PC takes from
 //! the laptop, and what it lets out. Messages are fed in directly; no network needed.
 
-use gremlan::controller::{clipboard_for, FromLaptop, LaptopMessages};
-use gremlan_clipboard::{Clipboard, Copied};
+use gremlan::controller::{clipboard_for, clipboard_to_send, FromLaptop, LaptopMessages};
+use gremlan_clipboard::{Clipboard, Copied, LastShared};
 use gremlan_proto::{Control, Event, Message, NoClipboard};
 use gremlan_trust::{Capabilities, Capability, DeviceKey, PublicKey, TrustStore};
 
@@ -143,5 +143,42 @@ fn the_pcs_clipboard_goes_only_to_a_laptop_with_clipboard_out_and_never_if_secre
     assert_eq!(
         clipboard_for(&laptop, &store, &mut clipboard, &[]),
         Err(NoClipboard::Sensitive)
+    );
+}
+
+/// D-47 (Hamza, 2026-12-16): in auto mode (`only_new`), the PC's clipboard goes only if it is
+/// new: not sent before, and not just received from the laptop. The shortcut and `send`
+/// always send.
+#[test]
+fn auto_mode_sends_the_pcs_clipboard_only_when_it_is_new() {
+    let (laptop, store) = laptop_with(&[Capability::ClipboardIn, Capability::ClipboardOut]);
+    let last = LastShared::default();
+    let mut clipboard = Memory::default();
+    let hold = |clipboard: &mut Memory, text: &str| {
+        clipboard.holds = Copied {
+            text: Some(text.into()),
+            ..Copied::default()
+        }
+    };
+    hold(&mut clipboard, "a");
+    let auto =
+        |clipboard: &mut Memory| clipboard_to_send(&laptop, &store, clipboard, &[], &last, true);
+    assert_eq!(auto(&mut clipboard), Ok(gremlan_clipboard::pieces("a")));
+    assert_eq!(auto(&mut clipboard), Ok(Vec::new()));
+    hold(&mut clipboard, "b");
+    assert_eq!(auto(&mut clipboard), Ok(gremlan_clipboard::pieces("b")));
+
+    let mut messages = LaptopMessages::new(laptop).with_last_shared(last.clone());
+    feed(
+        &mut messages,
+        &store,
+        &mut clipboard,
+        gremlan_clipboard::pieces("from the laptop"),
+    );
+    hold(&mut clipboard, "from the laptop");
+    assert_eq!(auto(&mut clipboard), Ok(Vec::new()));
+    assert_eq!(
+        clipboard_to_send(&laptop, &store, &mut clipboard, &[], &last, false),
+        Ok(gremlan_clipboard::pieces("from the laptop"))
     );
 }

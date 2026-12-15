@@ -43,6 +43,32 @@ pub trait Clipboard: Send {
     fn write(&mut self, text: &str) -> Result<(), String>;
 }
 
+/// What last crossed between the machines, either way (D-47): auto mode sends only text that
+/// is new, so crossing back without copying anything leaves the other clipboard alone, and
+/// text that just arrived is never sent straight back. Only a fingerprint is kept, never the
+/// text. Clones share it.
+#[derive(Clone, Default)]
+pub struct LastShared(Arc<Mutex<Option<u64>>>);
+
+impl LastShared {
+    /// Note that `text` just crossed (sent or received).
+    pub fn remember(&self, text: &str) {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = Some(fingerprint(text));
+    }
+
+    /// Whether `text` differs from what last crossed.
+    pub fn is_new(&self, text: &str) -> bool {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) != Some(fingerprint(text))
+    }
+}
+
+fn fingerprint(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
 /// A clipboard that arrives later: until `arrive`, reading and writing fail (and the rules turn
 /// that into "unavailable"). Lets `receive` listen at once while the desktop's dialog waits for
 /// an answer. Clones share the one slot.

@@ -17,7 +17,8 @@
 //! - this clipboard is sent only to a device with `clipboard-out`, never while locked, never if
 //!   it looks secret (`gremlan_clipboard::outgoing`); a device may *ask* for it only while it
 //!   holds the input grant, so a paired device can't read it at any time unseen;
-//! - in auto mode it is sent when the controller crosses back (`Leave`).
+//! - in auto mode it is sent when the controller crosses back (`Leave`), only if it is a new
+//!   copy (D-47).
 //!
 //! Shared folders (D-44, D-45): a connection whose first message is `OpenFolder` is a folder
 //! connection, never a control session (no grant, no clipboard, no input). `yours: true`: the
@@ -32,7 +33,7 @@ use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use gremlan_clipboard::{Assembler, Clipboard};
+use gremlan_clipboard::{Assembler, Clipboard, LastShared};
 use gremlan_files::{Access, AskError, Asker, Host};
 use gremlan_proto::{Control, Event, Message, NoClipboard};
 use gremlan_trust::{
@@ -100,6 +101,8 @@ pub struct Receiver {
     clipboard_auto: bool,
     /// programs whose copies are never sent (`clipboard-ignore`)
     ignored_apps: Vec<String>,
+    /// what last crossed either way, so auto mode sends only new copies (D-47)
+    last_shared: LastShared,
     /// this machine's shared folder, or `Host::none()`
     folder: Host,
     /// folders other machines offered this one (`OpenFolder { yours: false }`)
@@ -159,6 +162,7 @@ impl Receiver {
             clipboard: None,
             clipboard_auto: false,
             ignored_apps: Vec::new(),
+            last_shared: LastShared::default(),
             folder: Host::none(),
             offered: Mutex::new(Vec::new()),
             offered_sockets: Mutex::new(Vec::new()),
@@ -466,6 +470,7 @@ impl Receiver {
                 None => Some(NoClipboard::Unavailable),
                 Some(clipboard) => match lock(clipboard).write(text) {
                     Ok(()) => {
+                        self.last_shared.remember(text);
                         println!(
                             "Clipboard from {}: {} bytes",
                             self.name_of(&peer),
@@ -522,7 +527,13 @@ impl Receiver {
             }
         });
         match (&result, how) {
-            (Ok(text), _) => self.send_to(session, &gremlan_clipboard::pieces(text)),
+            // Auto mode sends only a new copy (D-47): crossing back without copying anything
+            // here leaves the PC's clipboard alone.
+            (Ok(text), Sending::OnLeave) if !self.last_shared.is_new(text) => return Ok(0),
+            (Ok(text), _) => {
+                self.last_shared.remember(text);
+                self.send_to(session, &gremlan_clipboard::pieces(text))
+            }
             (Err(reason), Sending::Asked) => {
                 self.send_to(session, &[Control::NoClipboard { reason: *reason }])
             }
