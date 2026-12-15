@@ -1,0 +1,4 @@
+# Linux test binaries are cross-built on the Windows PC and copied to the laptops, so nothing
+# needs installing there. musl links statically; rust-lld ships with Rust.
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"
