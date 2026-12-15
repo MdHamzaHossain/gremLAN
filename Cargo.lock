@@ -417,6 +417,8 @@ version = "0.1.0"
 dependencies = [
  "gremlan-proto",
  "gremlan-trust",
+ "libc",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

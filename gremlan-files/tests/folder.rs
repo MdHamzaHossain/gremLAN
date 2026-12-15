@@ -478,3 +478,14 @@ fn the_log_is_private_to_its_owner() {
     let mode = fs::metadata(log_at(&place)).unwrap().permissions().mode();
     assert_eq!(mode & 0o077, 0);
 }
+
+/// D-46: an upload the disk can't hold is refused at once, before any byte is sent.
+#[test]
+fn an_upload_bigger_than_the_free_space_is_refused_before_any_byte() {
+    let place = Place::new("full");
+    let folder = place.folder();
+    let refused = folder.upload(&path("huge.bin"), u64::MAX / 2, false);
+    assert_eq!(refused.err(), Some(NoFolder::DiskFull));
+    assert_eq!(fs::read_dir(place.shared()).unwrap().count(), 0);
+    assert!(folder.upload(&path("small.bin"), 1, false).is_ok());
+}

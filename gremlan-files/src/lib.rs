@@ -3,6 +3,7 @@
 
 mod folder;
 mod log;
+mod space;
 
 pub use folder::{Change, Entry, SharedFolder, Upload};
 pub use log::{utc_time, ChangeLog};

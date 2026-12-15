@@ -135,6 +135,11 @@ impl SharedFolder {
         let parent = target
             .parent()
             .expect("a path inside the folder has a parent");
+        // D-46: refuse at once what the disk can't hold. The new file sits beside the old one
+        // until the rename, so a replacement needs the full size too.
+        if crate::space::free_bytes(parent).map_err(refusal)? < size {
+            return Err(NoFolder::DiskFull);
+        }
         let (temp, file) = temp_file(parent)?;
         Ok(Upload {
             temp,
