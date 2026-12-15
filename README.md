@@ -29,6 +29,28 @@ and every security rule has been broken on purpose once to see a test fail.
 | Send files and browse a shared folder | Planned |
 | Connect by IP address when discovery is blocked | Planned |
 
+## Use it (first real run in progress)
+
+On each Linux laptop, once, so gremLAN can create its virtual mouse and keyboard without root:
+
+```sh
+echo 'KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"' \
+  | sudo tee /etc/udev/rules.d/60-gremlan-uinput.rules
+sudo udevadm control --reload && sudo udevadm trigger   # or log out and in
+```
+
+Then:
+
+| Where | Command | What happens |
+|---|---|---|
+| Laptop | `gremlan pair --listen` | waits 2 minutes for the PC; asks you to compare a 6-digit code and whether the PC may ask for control |
+| PC | `gremlan pair <laptop-ip>` | shows the same code; both sides must say yes |
+| Laptop | `gremlan receive` | waits for the PC; asks "allow?" each time it connects (1 hour by default) |
+| PC | `gremlan control <laptop-ip> --side right` | move past the right edge to cross; Ctrl+Alt+Shift+G comes back |
+| Either | `gremlan devices` | this device's key and the paired devices |
+
+Port 4250 (TCP) must be reachable on the laptop.
+
 ## Run the tests
 
 There is no command to run for users yet. The test suites:
