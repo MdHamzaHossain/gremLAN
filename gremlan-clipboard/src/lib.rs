@@ -5,6 +5,7 @@
 //! Who may send or receive is not decided here: the trust store's `clipboard-in` and
 //! `clipboard-out` capabilities are checked by the machine that gives or takes the text.
 
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gremlan_proto::{Control, NoClipboard, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_CHUNK};
@@ -40,6 +41,37 @@ pub struct Copied {
 pub trait Clipboard: Send {
     fn read(&mut self) -> Result<Copied, String>;
     fn write(&mut self, text: &str) -> Result<(), String>;
+}
+
+/// A clipboard that arrives later: until `arrive`, reading and writing fail (and the rules turn
+/// that into "unavailable"). Lets `receive` listen at once while the desktop's dialog waits for
+/// an answer. Clones share the one slot.
+#[derive(Clone, Default)]
+pub struct LateClipboard(Arc<Mutex<Option<Box<dyn Clipboard>>>>);
+
+impl LateClipboard {
+    pub fn arrive(&self, clipboard: Box<dyn Clipboard>) {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = Some(clipboard);
+    }
+
+    fn with<T>(
+        &self,
+        f: impl FnOnce(&mut dyn Clipboard) -> Result<T, String>,
+    ) -> Result<T, String> {
+        match self.0.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+            Some(clipboard) => f(clipboard.as_mut()),
+            None => Err("the clipboard is not set up yet".into()),
+        }
+    }
+}
+
+impl Clipboard for LateClipboard {
+    fn read(&mut self) -> Result<Copied, String> {
+        self.with(|clipboard| clipboard.read())
+    }
+    fn write(&mut self, text: &str) -> Result<(), String> {
+        self.with(|clipboard| clipboard.write(text))
+    }
 }
 
 /// The text that may leave this machine, or why none may. `ignored_apps` are program file names

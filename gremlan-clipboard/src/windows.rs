@@ -148,13 +148,21 @@ fn is_marked_secret() -> bool {
     }
     SECRET_IF_ZERO.iter().any(|name| {
         let format = format_id(name);
+        // Fail closed: a mark that is there but can't be read as a DWORD counts as secret
+        // (review 2026-12-16, Puku P4/P6). Only a readable non-zero value means "not secret".
         is_available(format)
-            && with_data(format, |bytes| bytes.get(..4) == Some(&[0, 0, 0, 0])).unwrap_or(false)
+            && with_data(format, |bytes| match bytes.get(..4) {
+                Some(value) => value == [0, 0, 0, 0],
+                None => true,
+            })
+            .unwrap_or(true)
     })
 }
 
-/// The text, if there is any. Text past the limit is cut to one character over it, so `outgoing`
-/// sees it is too large without this machine copying megabytes first.
+/// The text, if there is any. At most `MAX_CLIPBOARD_BYTES + 1` UTF-16 units are read, so
+/// `outgoing` sees a too-large text as too large without this machine copying megabytes first.
+/// (Each unit is at least one UTF-8 byte, so a cut text is always over the limit: possibly far
+/// over, for text outside the Basic Multilingual Plane; it is refused either way.)
 fn unicode_text() -> Option<String> {
     let format = u32::from(CF_UNICODETEXT);
     if !is_available(format) {
@@ -209,17 +217,22 @@ pub mod testing {
 
     /// Put `text` on the clipboard with the mark `mark` holding the number `value`.
     pub fn write_with_mark(text: &str, mark: &str, value: u32) -> Result<(), String> {
+        write_with_raw_mark(text, mark, &value.to_le_bytes())
+    }
+
+    /// Put `text` on the clipboard with the mark `mark` holding exactly `bytes`.
+    pub fn write_with_raw_mark(text: &str, mark: &str, bytes: &[u8]) -> Result<(), String> {
         WindowsClipboard.write(text)?;
         let _open = Open::new()?;
         // SAFETY: as in `write`: allocated, filled while locked, handed to the clipboard or
         // freed.
         unsafe {
-            let memory = GlobalAlloc(GMEM_MOVEABLE, 4);
+            let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
             let target = GlobalLock(memory).cast::<u8>();
             if memory.is_null() || target.is_null() {
                 return Err("out of memory".into());
             }
-            std::ptr::copy_nonoverlapping(value.to_le_bytes().as_ptr(), target, 4);
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), target, bytes.len());
             GlobalUnlock(memory);
             if SetClipboardData(format_id(mark), memory).is_null() {
                 GlobalFree(memory);

@@ -8,12 +8,14 @@ pub const TEXT_FORMATS: [&str; 3] = ["text/plain;charset=utf-8", "UTF8_STRING", 
 /// KeePassXC among others). Its value is `secret`.
 pub const SECRET_FORMAT: &str = "x-kde-passwordManagerHint";
 
-/// The best text format on offer, if any.
-pub fn text_format(offered: &[String]) -> Option<&'static str> {
-    TEXT_FORMATS.into_iter().find(|format| {
+/// The best text format on offer, if any, spelled as the owner offered it (the portal reads by
+/// exact name).
+pub fn text_format(offered: &[String]) -> Option<&str> {
+    TEXT_FORMATS.into_iter().find_map(|format| {
         offered
             .iter()
-            .any(|offer| offer.eq_ignore_ascii_case(format))
+            .find(|offer| offer.eq_ignore_ascii_case(format))
+            .map(String::as_str)
     })
 }
 
@@ -23,4 +25,11 @@ pub fn is_secret(offered: &[String]) -> bool {
     offered
         .iter()
         .any(|offer| offer.eq_ignore_ascii_case(SECRET_FORMAT))
+}
+
+/// Whether a paste request asks for one of the text formats this machine offers.
+pub fn is_text_format(requested: &str) -> bool {
+    TEXT_FORMATS
+        .iter()
+        .any(|format| format.eq_ignore_ascii_case(requested))
 }

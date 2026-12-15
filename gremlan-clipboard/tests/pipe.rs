@@ -85,3 +85,21 @@ fn writing_waits_for_room_and_writes_everything() {
     write_patiently(&mut slow, b"the whole text", SECOND).unwrap();
     assert_eq!(slow.pieces.concat(), b"the whole text");
 }
+
+/// Review 2026-12-16 (Puku H-1): a program that keeps the pipe readable, one byte at a time,
+/// never says "not ready"; the time limit must still hold.
+#[test]
+fn a_pipe_that_dribbles_bytes_still_times_out() {
+    struct Dribble;
+    impl Read for Dribble {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            std::thread::sleep(Duration::from_millis(10));
+            buf[0] = b'x';
+            Ok(1)
+        }
+    }
+    let started = Instant::now();
+    let error = read_patiently(Dribble, 60_000, Duration::from_millis(200)).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert!(started.elapsed() < SECOND);
+}

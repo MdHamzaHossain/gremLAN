@@ -19,6 +19,11 @@ pub fn read_patiently(
     let mut bytes = Vec::new();
     let mut buffer = [0u8; 4096];
     while bytes.len() <= limit {
+        // Every time round, not only when the pipe isn't ready: a program can keep it readable
+        // one byte at a time (review 2026-12-16, Puku H-1).
+        if Instant::now() >= deadline {
+            return Err(timed_out());
+        }
         match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(n) => bytes.extend_from_slice(&buffer[..n]),
@@ -52,11 +57,15 @@ pub fn write_patiently(
 
 fn wait_until(deadline: Instant) -> io::Result<()> {
     if Instant::now() >= deadline {
-        return Err(io::Error::new(
-            ErrorKind::TimedOut,
-            "the other program did not hand over the clipboard in time",
-        ));
+        return Err(timed_out());
     }
     std::thread::sleep(RETRY);
     Ok(())
+}
+
+fn timed_out() -> io::Error {
+    io::Error::new(
+        ErrorKind::TimedOut,
+        "the other program did not hand over the clipboard in time",
+    )
 }

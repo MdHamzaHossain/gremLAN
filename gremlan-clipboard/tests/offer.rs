@@ -31,3 +31,20 @@ fn a_password_managers_mark_makes_a_copy_secret() {
         "text/html"
     ])));
 }
+
+/// Review 2026-12-16 (Puku M-1): the portal reads the format by the exact name the owner offered.
+#[test]
+fn the_format_is_read_with_the_owners_spelling() {
+    let offered = offered(&["text/plain;charset=UTF-8"]);
+    assert_eq!(text_format(&offered), Some("text/plain;charset=UTF-8"));
+}
+
+/// Review 2026-12-16 (Puku M-2): a paste of our text is answered only for a text format.
+#[test]
+fn only_text_formats_are_served() {
+    use gremlan_clipboard::offer::is_text_format;
+    assert!(is_text_format("text/plain;charset=utf-8"));
+    assert!(is_text_format("UTF8_STRING"));
+    assert!(!is_text_format("image/png"));
+    assert!(!is_text_format("x-kde-passwordManagerHint"));
+}

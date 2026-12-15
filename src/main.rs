@@ -533,16 +533,17 @@ fn receive(args: &[String]) -> Result<(), String> {
     receiver.serve(listener).map_err(|e| e.to_string())
 }
 
-/// The clipboard portal, if a paired device may use this clipboard (D-36). The first time,
-/// GNOME asks in a dialog; the token it gives back is saved privately so it doesn't ask again.
-/// Failing here only turns the clipboard off: input still works.
+/// The clipboard portal, if a paired device may use this clipboard (D-36). Set up on its own
+/// thread, so `receive` listens at once while GNOME's dialog waits for an answer (review
+/// 2026-12-16, Puku H-2); until then the clipboard counts as unavailable. Failing only turns
+/// the clipboard off: input still works.
 #[cfg(target_os = "linux")]
 fn start_clipboard(
     dir: &std::path::Path,
     store: &gremlan_trust::TrustStore,
 ) -> Option<Box<dyn gremlan_clipboard::Clipboard>> {
-    use gremlan_clipboard::PortalClipboard;
-    use gremlan_trust::{files, Capability};
+    use gremlan_clipboard::{LateClipboard, PortalClipboard};
+    use gremlan_trust::{files, Capability, FileError};
 
     let wanted = store.devices().any(|(_, device)| {
         device.capabilities.allows(Capability::ClipboardIn)
@@ -552,30 +553,42 @@ fn start_clipboard(
         return None;
     }
     let path = dir.join("clipboard-token");
-    let token = files::load_private_text(&path, 4096).ok();
-    if token.is_none() {
-        println!("Clipboard: allow gremLAN in the dialog on this screen.");
-    }
-    match PortalClipboard::start(token.as_deref().map(str::trim)) {
-        Ok(started) => {
-            match started.restore_token {
-                Some(token) => {
-                    if let Err(error) = files::save_private_text(&path, &token) {
-                        eprintln!("(could not save the clipboard permission: {error})");
-                    }
-                }
-                // GNOME 50 never keeps a clipboard-only permission (gremlan-clipboard's
-                // portal.rs), so there this is expected.
-                None => println!("Clipboard: the desktop will ask again next time receive starts."),
-            }
-            println!("Clipboard: shared with the devices allowed it.");
-            Some(Box::new(started.clipboard))
-        }
+    let token = match files::load_private_text(&path, 4096) {
+        Ok(token) => Some(token),
+        Err(FileError::NotFound) => None,
+        // Others could read it, or it's damaged: don't use it, and say so (Puku M-4).
         Err(error) => {
-            eprintln!("Clipboard off: {error}");
+            eprintln!("(clipboard permission not used: {error})");
             None
         }
-    }
+    };
+    let late = LateClipboard::default();
+    let arriving = late.clone();
+    std::thread::spawn(move || {
+        if token.is_none() {
+            println!("Clipboard: allow gremLAN in the dialog on this screen.");
+        }
+        match PortalClipboard::start(token.as_deref().map(str::trim)) {
+            Ok(started) => {
+                match started.restore_token {
+                    Some(token) => {
+                        if let Err(error) = files::save_private_text(&path, &token) {
+                            eprintln!("(could not save the clipboard permission: {error})");
+                        }
+                    }
+                    // GNOME 50 never keeps a clipboard-only permission (D-39), so there this is
+                    // expected.
+                    None => {
+                        println!("Clipboard: the desktop will ask again next time receive starts.")
+                    }
+                }
+                arriving.arrive(Box::new(started.clipboard));
+                println!("Clipboard: shared with the devices allowed it.");
+            }
+            Err(error) => eprintln!("Clipboard off: {error}"),
+        }
+    });
+    Some(Box::new(late))
 }
 
 /// The first connected display's preferred mode, from the kernel (`/sys/class/drm`). This is the

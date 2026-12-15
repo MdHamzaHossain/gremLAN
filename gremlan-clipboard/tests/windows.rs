@@ -30,6 +30,11 @@ fn text_round_trips_secret_marks_are_seen_and_big_text_is_refused() {
         assert!(read.sensitive, "{mark} = {value} should count as secret");
         assert_eq!(outgoing(&read, &[]), Err(NoClipboard::Sensitive));
     }
+    // A mark whose value can't be read as a DWORD still counts as secret (fail closed; review
+    // 2026-12-16, Puku P4/P6).
+    windows_testing::write_with_raw_mark("hunter2", "CanIncludeInClipboardHistory", &[0, 0])
+        .unwrap();
+    assert!(clipboard.read().unwrap().sensitive);
     // "may go in history" is not a secret mark
     windows_testing::write_with_mark("fine", "CanIncludeInClipboardHistory", 1).unwrap();
     assert!(!clipboard.read().unwrap().sensitive);
