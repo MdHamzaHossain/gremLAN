@@ -164,9 +164,16 @@ audited licences, credits and these claims.
 
 ## Author
 
-Hamza. A personal project, inspired by [Lan Mouse](https://github.com/feschber/lan-mouse) and
-[Mousehop](https://github.com/jondkinney/mousehop) was studied as a reference, but no idea or code
-was taken from it. Every idea taken from another project is in [`CREDITS.md`](CREDITS.md) and
-[`PROVENANCE.md`](PROVENANCE.md); nothing is forked.
+Hamza. A personal project, inspired mainly by
+[Mouse Without Borders](https://learn.microsoft.com/en-us/windows/powertoys/mouse-without-borders)
+(Microsoft PowerToys), the tool that made one mouse across machines feel normal, and by
+[Lan Mouse](https://github.com/feschber/lan-mouse).
+
+What was taken from each is listed in [`CREDITS.md`](CREDITS.md) and
+[`PROVENANCE.md`](PROVENANCE.md). Short version: from Mouse Without Borders, the idea of edge
+switching that needs a held key (from its documentation, not its code); from Lan Mouse, the
+workspace layout, evdev key codes on the wire, and how the Windows hooks are used. No code was
+copied from either. [Mousehop](https://github.com/jondkinney/mousehop) was studied as a
+reference, but nothing was taken from it. Nothing is forked.
 
 Licence: GPL-3.0-or-later.
