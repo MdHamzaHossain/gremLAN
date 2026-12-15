@@ -403,3 +403,12 @@ fn key_releases_always_pass_the_rate_limit_so_nothing_sticks() {
         Decision::Inject(Event::ReleaseAll)
     );
 }
+
+/// Review 2026-12-16 (Puku M-1, Copilot 2): an expired grant counts as gone at once, not only
+/// after the next tick removes it.
+#[test]
+fn an_expired_grant_has_no_session_even_before_the_tick() {
+    let (gate, _, _, t0) = in_control();
+    assert_eq!(gate.grant_session(t0 + MINUTE), Some(S1));
+    assert_eq!(gate.grant_session(t0 + 10 * MINUTE), None);
+}

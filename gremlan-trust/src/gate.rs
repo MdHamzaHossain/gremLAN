@@ -157,9 +157,18 @@ impl InputGate {
         self.controller
     }
 
-    /// The session holding the grant, if any. Unlike `controller`, this stays after `Leave`:
-    /// the holder may cross again until the grant ends.
-    pub fn grant_session(&self) -> Option<SessionId> {
+    /// The session holding an unexpired grant at `now`, if any: what permission checks use.
+    /// Unlike `controller`, this stays after `Leave`: the holder may cross again until the grant
+    /// ends. A grant past its expiry counts as gone even before `tick` removes it.
+    pub fn grant_session(&self, now: Instant) -> Option<SessionId> {
+        self.grant
+            .filter(|grant| now < grant.expires)
+            .map(|grant| grant.session)
+    }
+
+    /// The session the stored grant belongs to, expired or not, until `tick` or a change removes
+    /// it. For noticing that a grant ended (so its holder is told); never for permission.
+    pub fn grant_holder(&self) -> Option<SessionId> {
         self.grant.map(|grant| grant.session)
     }
 

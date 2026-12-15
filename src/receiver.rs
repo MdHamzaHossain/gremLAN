@@ -20,8 +20,9 @@
 //! - in auto mode it is sent when the controller crosses back (`Leave`).
 
 use std::collections::HashMap;
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -41,6 +42,15 @@ pub const RECEIVE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// How often `tick` should run.
 pub const TICK: Duration = Duration::from_millis(100);
+
+/// Messages waiting to be written to one PC. Each session has its own writer thread, so no
+/// socket write ever happens under the state lock; a PC that lets this many pile up has stopped
+/// reading, and its connection is closed (review 2026-12-16, Puku C-1/F2). A whole clipboard is
+/// 16 messages.
+pub const OUTGOING_QUEUE: usize = 64;
+
+/// A backstop for the writer thread: a single write blocked this long fails.
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Where input goes on this machine (uinput on Linux, a recorder in tests).
 pub trait Injector: Send {
@@ -86,7 +96,10 @@ struct State {
     gate: InputGate,
     injector: Box<dyn Injector>,
     indicator: Box<dyn Indicator>,
-    writers: HashMap<SessionId, ChannelWriter<TcpStream>>,
+    /// each session's queue to its writer thread
+    writers: HashMap<SessionId, SyncSender<Control>>,
+    /// each session's socket, to close it when its queue is full
+    sockets: HashMap<SessionId, TcpStream>,
     /// who is at the other end of each session
     peers: HashMap<SessionId, PublicKey>,
     /// last controller the indicator showed
@@ -114,6 +127,7 @@ impl Receiver {
                 injector,
                 indicator,
                 writers: HashMap::new(),
+                sockets: HashMap::new(),
                 peers: HashMap::new(),
                 shown: None,
             }),
@@ -178,7 +192,7 @@ impl Receiver {
     pub fn tick(&self, now: Instant) {
         let locked = self.lock.is_locked();
         let mut state = self.lock_state();
-        let before = state.gate.grant_session();
+        let before = state.gate.grant_holder();
         let mut release = state.gate.tick(now);
         release |= state.gate.set_locked(locked);
         if release {
@@ -200,6 +214,7 @@ impl Receiver {
         .map_err(|e| e.to_string())?;
         stream
             .set_read_timeout(Some(self.receive_timeout))
+            .and_then(|()| stream.set_write_timeout(Some(WRITE_TIMEOUT)))
             .map_err(|e| e.to_string())?;
         let peer = *channel.peer();
         let session = SessionId(self.next_session.fetch_add(1, Ordering::SeqCst));
@@ -213,21 +228,34 @@ impl Receiver {
                 keys: self.edge_keys.clone(),
             },
         )?;
+        let (queue, outgoing) = mpsc::sync_channel::<Control>(OUTGOING_QUEUE);
+        let socket = stream.try_clone().map_err(|e| e.to_string())?;
+        std::thread::spawn(move || {
+            // Ends when the session drops its queue, or at the first failed write.
+            for control in outgoing {
+                if send(&mut writer, control).is_err() {
+                    let _ = socket.shutdown(Shutdown::Both);
+                    break;
+                }
+            }
+        });
         {
             let mut state = self.lock_state();
-            state.writers.insert(session, writer);
+            state.writers.insert(session, queue);
+            state.sockets.insert(session, stream);
             state.peers.insert(session, peer);
         }
 
         let result = self.read_loop(&mut reader, peer, session);
 
         let mut state = self.lock_state();
-        let before = state.gate.grant_session();
+        let before = state.gate.grant_holder();
         if state.gate.session_ended(session) {
             release_all(&mut state);
         }
         self.after_change(&mut state, before);
         state.writers.remove(&session);
+        state.sockets.remove(&session);
         state.peers.remove(&session);
         result
     }
@@ -246,7 +274,7 @@ impl Receiver {
                 Message::Input(event) => {
                     let left = self.on_input(peer, session, event);
                     if left && self.clipboard_auto {
-                        let _ = self.send_clipboard(peer, session, false);
+                        let _ = self.send_clipboard(peer, session, Sending::OnLeave);
                     }
                 }
                 Message::Control(Control::RequestInput) => self.on_request(peer, session)?,
@@ -286,7 +314,7 @@ impl Receiver {
         sessions
             .into_iter()
             .map(
-                |(session, peer)| match self.send_clipboard(peer, session, true) {
+                |(session, peer)| match self.send_clipboard(peer, session, Sending::Typed) {
                     Ok(bytes) => format!("sent {bytes} bytes to {}", self.name_of(&peer)),
                     Err(reason) => format!(
                         "not sent to {}: {}",
@@ -328,9 +356,8 @@ impl Receiver {
     }
 
     fn on_clipboard_request(&self, peer: PublicKey, session: SessionId) {
-        let holds_grant = self.lock_state().gate.grant_session() == Some(session);
-        if holds_grant {
-            let _ = self.send_clipboard(peer, session, true);
+        if self.holds_grant(session) {
+            let _ = self.send_clipboard(peer, session, Sending::Asked);
         } else {
             self.send_to(
                 session,
@@ -341,23 +368,37 @@ impl Receiver {
         }
     }
 
-    /// Send this clipboard to `peer` in `session`, if the rules allow. `answer`: a refusal is
-    /// sent back too (it was asked for, or the user typed `send`); otherwise a refusal is only
-    /// printed. Returns the bytes sent, or why none were.
+    fn holds_grant(&self, session: SessionId) -> bool {
+        self.lock_state().gate.grant_session(Instant::now()) == Some(session)
+    }
+
+    /// Send this clipboard to `peer` in `session`, if the rules allow (see `Sending` for who is
+    /// told about a refusal). Returns the bytes sent, or why none were.
     fn send_clipboard(
         &self,
         peer: PublicKey,
         session: SessionId,
-        answer: bool,
+        how: Sending,
     ) -> Result<usize, NoClipboard> {
-        let result = self.read_outgoing(&peer);
-        match &result {
-            Ok(text) => self.send_to(session, &gremlan_clipboard::pieces(text)),
-            Err(reason) if answer => {
+        let result = self.read_outgoing(&peer).and_then(|text| {
+            // The read can take seconds (the portal waits for the copying program): check again
+            // what may have changed meanwhile.
+            if self.lock.is_locked() {
+                Err(NoClipboard::Locked)
+            } else if how != Sending::Typed && !self.holds_grant(session) {
+                Err(NoClipboard::NotAllowed)
+            } else {
+                Ok(text)
+            }
+        });
+        match (&result, how) {
+            (Ok(text), _) => self.send_to(session, &gremlan_clipboard::pieces(text)),
+            (Err(reason), Sending::Asked) => {
                 self.send_to(session, &[Control::NoClipboard { reason: *reason }])
             }
-            Err(NoClipboard::Empty) => {}
-            Err(reason) => println!(
+            // The terminal's caller prints the reason for the user; the device learns nothing.
+            (Err(_), Sending::Typed) | (Err(NoClipboard::Empty), Sending::OnLeave) => {}
+            (Err(reason), Sending::OnLeave) => println!(
                 "Clipboard not sent to {}: {}",
                 self.name_of(&peer),
                 gremlan_clipboard::describe(*reason)
@@ -381,15 +422,11 @@ impl Receiver {
         gremlan_clipboard::outgoing(&copied, &self.ignored_apps).map(str::to_owned)
     }
 
-    /// Send messages to one session, all under one lock so nothing comes between them.
+    /// Queue messages for one session, all under one lock so nothing comes between them.
     fn send_to(&self, session: SessionId, controls: &[Control]) {
-        let mut state = self.lock_state();
-        if let Some(writer) = state.writers.get_mut(&session) {
-            for control in controls {
-                if send(writer, control.clone()).is_err() {
-                    break;
-                }
-            }
+        let state = self.lock_state();
+        for control in controls {
+            queue(&state, session, control.clone());
         }
     }
 
@@ -403,7 +440,7 @@ impl Receiver {
     /// Returns true if this was a `Leave` that was let through (the controller crossed back).
     fn on_input(&self, peer: PublicKey, session: SessionId, event: Event) -> bool {
         let mut state = self.lock_state();
-        let before = state.gate.grant_session();
+        let before = state.gate.grant_holder();
         let left = match state
             .gate
             .decide(&self.store, peer, session, event, Instant::now())
@@ -440,7 +477,7 @@ impl Receiver {
             None
         };
         let mut state = self.lock_state();
-        let before = state.gate.grant_session();
+        let before = state.gate.grant_holder();
         let reply = match answer {
             Some(duration) => {
                 match state
@@ -464,10 +501,8 @@ impl Receiver {
             None => Control::Ended,
         };
         self.after_change(&mut state, before);
-        match state.writers.get_mut(&session) {
-            Some(writer) => send(writer, reply),
-            None => Ok(()),
-        }
+        queue(&state, session, reply);
+        Ok(())
     }
 
     /// After anything that may change who is in control: tell a session that lost its grant
@@ -475,10 +510,8 @@ impl Receiver {
     /// so it is not told anything and may cross again.
     fn after_change(&self, state: &mut State, before: Option<SessionId>) {
         if let Some(old_session) = before {
-            if state.gate.grant_session() != Some(old_session) {
-                if let Some(writer) = state.writers.get_mut(&old_session) {
-                    let _ = send(writer, Control::Ended);
-                }
+            if state.gate.grant_holder() != Some(old_session) {
+                queue(state, old_session, Control::Ended);
             }
         }
         let current = state.gate.controlled_by();
@@ -508,6 +541,29 @@ fn release_all(state: &mut State) {
     if let Err(error) = state.injector.release_all() {
         eprintln!("could not release keys: {error}");
     }
+}
+
+/// Hand a message to a session's writer thread, never blocking. If its queue is full, the PC has
+/// stopped reading: close its socket, so its reader ends and the session is cleaned up.
+fn queue(state: &State, session: SessionId, control: Control) {
+    if let Some(queue) = state.writers.get(&session) {
+        if queue.try_send(control).is_err() {
+            if let Some(socket) = state.sockets.get(&session) {
+                let _ = socket.shutdown(Shutdown::Both);
+            }
+        }
+    }
+}
+
+/// Why the clipboard is being sent, which decides who hears about a refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sending {
+    /// the PC asked (`ClipboardRequest`): it gets the reason; needs the grant
+    Asked,
+    /// auto mode, the PC crossed back: a refusal is printed here; needs the grant
+    OnLeave,
+    /// the user typed `send`: the caller prints the reason; the device is told nothing
+    Typed,
 }
 
 fn send(writer: &mut ChannelWriter<TcpStream>, control: Control) -> Result<(), String> {

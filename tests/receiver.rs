@@ -69,18 +69,39 @@ impl LockState for Lock {
 }
 
 /// A clipboard in memory: what it holds, and every text written to it.
-#[derive(Clone, Default)]
-struct FakeClipboard(Arc<Mutex<(Copied, Vec<String>)>>);
+/// `during_read` runs inside every read, to change the world while the clipboard is read (the
+/// portal's read can take up to 2 s).
+#[allow(clippy::type_complexity)]
+struct FakeClipboard(
+    Arc<Mutex<(Copied, Vec<String>)>>,
+    Arc<Mutex<Option<Box<dyn Fn() + Send>>>>,
+);
 impl FakeClipboard {
     fn holding(copied: Copied) -> Self {
-        Self(Arc::new(Mutex::new((copied, Vec::new()))))
+        Self(Arc::new(Mutex::new((copied, Vec::new()))), Arc::default())
     }
     fn written(&self) -> Vec<String> {
         self.0.lock().unwrap().1.clone()
     }
+    fn during_read(&self, action: impl Fn() + Send + 'static) {
+        *self.1.lock().unwrap() = Some(Box::new(action));
+    }
+}
+impl Clone for FakeClipboard {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0), Arc::clone(&self.1))
+    }
+}
+impl Default for FakeClipboard {
+    fn default() -> Self {
+        Self::holding(Copied::default())
+    }
 }
 impl Clipboard for FakeClipboard {
     fn read(&mut self) -> Result<Copied, String> {
+        if let Some(action) = self.1.lock().unwrap().as_ref() {
+            action();
+        }
         Ok(self.0.lock().unwrap().0.clone())
     }
     fn write(&mut self, text: &str) -> Result<(), String> {
@@ -791,4 +812,111 @@ fn broken_clipboard_pieces_end_the_session() {
         "the session should have ended"
     );
     assert!(laptop.clipboard.written().is_empty());
+}
+
+// ---------------- from the 2026-12-16 review (reviews/puku-*.md, copilot.md)
+
+/// Puku C-1 / F2: a PC that stops reading must not freeze the laptop. Before the fix the laptop
+/// wrote its answers while holding its one state lock, with no write timeout, so a full socket
+/// held the lock forever: no other PC could connect, and grants stopped expiring.
+#[test]
+fn a_pc_that_stops_reading_does_not_freeze_the_laptop() {
+    let laptop_key = DeviceKey::generate().unwrap();
+    let pc = pc_pinning(&laptop_key);
+    let other = pc_pinning(&laptop_key);
+    let all = with(&[Capability::Input, Capability::ClipboardOut]);
+    let mut store = TrustStore::new();
+    store.pair(pc.key.public(), "PC", all).unwrap();
+    store.pair(other.key.public(), "Other", all).unwrap();
+    let clipboard = FakeClipboard::holding(Copied {
+        text: Some("x".repeat(60_000)),
+        ..Copied::default()
+    });
+    let laptop = start_laptop_with(laptop_key, store, Some(HOUR), Vec::new(), clipboard, false);
+    let mut stalled = connect(&laptop, &pc).unwrap();
+    // 30 MB of answers the PC never reads: far more than any socket buffer. The laptop may
+    // close the connection part way, which is the point.
+    let request = Message::Control(Control::ClipboardRequest)
+        .encode()
+        .unwrap();
+    for _ in 0..500 {
+        if stalled.writer.send(&request).is_err() {
+            break;
+        }
+    }
+    std::thread::sleep(Duration::from_millis(300));
+
+    let (done, result) = std::sync::mpsc::channel();
+    let address = laptop.address;
+    std::thread::spawn(move || {
+        let _ = done.send(controller::request_control(address, &other.key, &other.store).is_ok());
+    });
+    let served = result.recv_timeout(Duration::from_secs(10));
+    assert_eq!(served, Ok(true), "the laptop froze behind the stalled PC");
+    drop(stalled);
+}
+
+/// Puku M-2: the screen locking while the clipboard is being read must stop it leaving.
+#[test]
+fn the_clipboard_does_not_leave_if_the_laptop_locks_during_the_read() {
+    let (laptop, pc) = clipboard_setup(
+        with(&[Capability::Input, Capability::ClipboardOut]),
+        "from the laptop",
+        false,
+    );
+    let locked = Arc::clone(&laptop.locked);
+    laptop
+        .clipboard
+        .during_read(move || locked.store(true, Ordering::SeqCst));
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send(&mut granted, Message::Control(Control::ClipboardRequest));
+    assert_eq!(next_clipboard(&mut granted), Err(NoClipboard::Locked));
+}
+
+/// Puku M-1, M-3, Copilot 2: the grant is checked against the clock, after the read, not just
+/// whether the tick thread has removed it yet. (This test laptop runs no tick thread.)
+#[test]
+fn a_grant_that_expires_during_the_read_gets_no_clipboard() {
+    let laptop_key = DeviceKey::generate().unwrap();
+    let pc = pc_pinning(&laptop_key);
+    let mut store = TrustStore::new();
+    let all = with(&[Capability::Input, Capability::ClipboardOut]);
+    store.pair(pc.key.public(), "PC", all).unwrap();
+    let clipboard = FakeClipboard::holding(Copied {
+        text: Some("from the laptop".into()),
+        ..Copied::default()
+    });
+    clipboard.during_read(|| std::thread::sleep(Duration::from_millis(600)));
+    let laptop = start_laptop_with(
+        laptop_key,
+        store,
+        Some(Duration::from_millis(300)),
+        Vec::new(),
+        clipboard,
+        false,
+    );
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send(&mut granted, Message::Control(Control::ClipboardRequest));
+    assert_eq!(next_clipboard(&mut granted), Err(NoClipboard::NotAllowed));
+}
+
+/// Puku L-2: the terminal's `send` tells the local user why nothing went, not the devices: a
+/// device that didn't ask must not learn that the clipboard holds a secret.
+#[test]
+fn the_terminals_send_does_not_tell_devices_the_clipboard_is_secret() {
+    let all = with(&[Capability::Input, Capability::ClipboardOut]);
+    let laptop_key = DeviceKey::generate().unwrap();
+    let pc = pc_pinning(&laptop_key);
+    let mut store = TrustStore::new();
+    store.pair(pc.key.public(), "PC", all).unwrap();
+    let secret = FakeClipboard::holding(Copied {
+        text: Some("hunter2".into()),
+        sensitive: true,
+        app: None,
+    });
+    let laptop = start_laptop_with(laptop_key, store, Some(HOUR), Vec::new(), secret, false);
+    let mut granted = connect(&laptop, &pc).unwrap();
+    let lines = laptop.receiver.send_clipboard_to_all();
+    assert!(lines[0].contains("not sent"), "{lines:?}");
+    nothing_waiting(&mut granted);
 }
