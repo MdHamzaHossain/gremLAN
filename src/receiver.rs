@@ -327,7 +327,12 @@ impl Receiver {
     }
 
     fn on_clipboard_text(&self, peer: PublicKey, session: SessionId, text: &str) {
-        let refused = if !self.store.allows(&peer, Capability::ClipboardIn) {
+        // Like reading, writing needs this session's allow from the laptop's user, not only the
+        // paired permission (D-43): no "fill the clipboard and hope they paste" from a PC the
+        // user said no to.
+        let allowed =
+            self.store.allows(&peer, Capability::ClipboardIn) && self.holds_grant(session);
+        let refused = if !allowed {
             Some(NoClipboard::NotAllowed)
         } else if self.lock.is_locked() {
             Some(NoClipboard::Locked)
