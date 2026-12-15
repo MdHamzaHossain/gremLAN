@@ -19,7 +19,8 @@ their results up to that date; its "not yet tried" cells won't be run. v1 is tes
 | PC lock screen / UAC not captured (cross, Win+L, type; `capture_print` must print nothing) | — | — | PC only: not yet tried |
 | Input: mouse movement | tested 2026-12-15: worked (Hamza) | not yet tried | first real run, `gremlan control` -> `gremlan receive` |
 | Input: keyboard, letters and modifiers | tested 2026-12-15: worked (Hamza; which keys not noted) | not yet tried | layouts not checked |
-| Input: edge crossing and hotkey | failing 2026-12-15: crossing to the laptop worked; crossing back ended the session | not yet tried | fixed in `ff4aab2` (Leave kept the grant); re-run pending. Hotkey not yet tried |
+| Input: edge crossing and hotkey | tested 2026-12-15 (after `ff4aab2`): cross, return by edge, cross again; hotkey returns input and keeps the connection (Hamza) | not yet tried | first run: return ended the session, fixed in `ff4aab2` |
+| Input: kill switch (Ctrl+Alt+Shift+K) ends control and disconnects | not yet tried | — | |
 | Input: edge needs held keys (`gremlan settings edge`), each side its own | not yet tried | not yet tried | unit and local-TCP tests only |
 | Input: expired grant stops input | not yet tried | not yet tried | |
 | Pairing and pinned keys | tested 2026-12-15: same code on both screens; each saved the other's key; T490s allows the PC input, the PC allows the T490s nothing; both lists `0600`/owner-only | not yet tried | port 4250: Fedora's FedoraWorkstation zone allows TCP 1025-65535 |

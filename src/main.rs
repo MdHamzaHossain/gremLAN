@@ -24,7 +24,10 @@ Usage:
   gremlan settings                                 show this machine's settings
   gremlan settings edge auto|<keys>|record         crossing out of this screen: on touch, or
                                                    only while the keys are held
-  gremlan settings hotkey <keys>|record            the switch hotkey
+  gremlan settings hotkey <keys>|record            the switch hotkey: input back here, still
+                                                   connected
+  gremlan settings killswitch <keys>|record        the kill switch: input back here, connection
+                                                   closed, gremlan control exits
   (record: press the keys and let go; Windows only. Keys look like leftctrl+leftshift.)
 
 --edge and --hotkey change the setting for one run only.
@@ -239,18 +242,21 @@ fn settings_command(args: &[String]) -> Result<(), String> {
     let mut current = settings::load(&dir)?;
     match args {
         [] => {}
-        [name, rest @ ..] if rest.len() <= 1 && (name == "edge" || name == "hotkey") => {
+        [name, rest @ ..]
+            if rest.len() <= 1 && matches!(name.as_str(), "edge" | "hotkey" | "killswitch") =>
+        {
             let value = rest.first().map(String::as_str);
             let keys = match value {
                 None | Some("record") => record()?,
                 Some(text) if name == "edge" => settings::parse_edge(text)?,
                 Some(text) => settings::parse_keys(text)?,
             };
-            if name == "edge" {
-                current.edge = keys;
-            } else {
-                current.hotkey = keys;
+            match name.as_str() {
+                "edge" => current.edge = keys,
+                "hotkey" => current.hotkey = keys,
+                _ => current.kill_switch = keys,
             }
+            settings::check_shortcuts(&current.hotkey, &current.kill_switch)?;
             settings::save(&dir, &current)?;
             println!("Saved.");
         }
@@ -264,6 +270,10 @@ fn settings_command(args: &[String]) -> Result<(), String> {
     println!(
         "  hotkey = {}  (switches machines; used when this machine controls)",
         settings::key_names(&current.hotkey)
+    );
+    println!(
+        "  killswitch = {}  (ends control and disconnects; used when this machine controls)",
+        settings::key_names(&current.kill_switch)
     );
     Ok(())
 }
@@ -470,6 +480,7 @@ fn control(args: &[String]) -> Result<(), String> {
     let saved = settings::load(&dir)?;
     let exit_keys = options.edge.unwrap_or(saved.edge);
     let hotkey_keys = options.hotkey.unwrap_or(saved.hotkey);
+    settings::check_shortcuts(&hotkey_keys, &saved.kill_switch)?;
     let address = resolve(host, options.port)?;
 
     println!("Asking {address} for control; answer on the laptop...");
@@ -479,13 +490,15 @@ fn control(args: &[String]) -> Result<(), String> {
         "\"{}\" granted control for {} min. Ctrl+C here (on the PC) stops.\n  \
          to the laptop: the {} edge, {}\n  \
          back: the laptop's edge, {} (its own setting)\n  \
-         either way: {}",
+         either way: {}\n  \
+         kill switch (end and disconnect): {}",
         granted.laptop_name,
         granted.seconds / 60,
         options.side,
         edge_rule(&exit_keys),
         edge_rule(&granted.edge_keys),
-        settings::key_names(&hotkey_keys)
+        settings::key_names(&hotkey_keys),
+        settings::key_names(&saved.kill_switch)
     );
 
     let remote = Rect {
@@ -495,11 +508,13 @@ fn control(args: &[String]) -> Result<(), String> {
         bottom: height as i32,
     };
     let hotkey = Hotkey::new(&hotkey_keys).ok_or("invalid hotkey")?;
+    let kill = Hotkey::new(&saved.kill_switch).ok_or("invalid kill switch")?;
     let hold = HoldKeys {
         exit: exit_keys,
         back: granted.edge_keys,
     };
-    let capture = WindowsCapture::start(remote, edge, hotkey, hold).map_err(|e| e.to_string())?;
+    let capture =
+        WindowsCapture::start(remote, edge, hotkey, kill, hold).map_err(|e| e.to_string())?;
 
     let ended = Arc::new(AtomicBool::new(false));
     let mut reader = granted.reader;
@@ -517,10 +532,25 @@ fn control(args: &[String]) -> Result<(), String> {
         }
     });
 
+    let send = |writer: &mut gremlan_trust::ChannelWriter<std::net::TcpStream>,
+                message: Message| {
+        message
+            .encode()
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| writer.send(&bytes).map_err(|e| e.to_string()))
+    };
     let mut last_sent = Instant::now();
     let reason = loop {
         if ended.load(Ordering::SeqCst) {
             break "the laptop ended control (grant over, refused or disconnected)";
+        }
+        if capture.kill_switch_pressed() {
+            // The hook queued ReleaseAll and Leave (if input was on the laptop): send them, then
+            // close. Closing ends the laptop's session, which drops the grant.
+            for event in capture.events().try_iter() {
+                let _ = send(&mut writer, Message::Input(event));
+            }
+            break "kill switch pressed; the connection is closed and the laptop must allow again";
         }
         let message = match capture.events().recv_timeout(Duration::from_millis(100)) {
             Ok(event) => Message::Input(event),
@@ -530,11 +560,7 @@ fn control(args: &[String]) -> Result<(), String> {
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break "capture stopped",
         };
-        let sent = message
-            .encode()
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| writer.send(&bytes).map_err(|e| e.to_string()));
-        if sent.is_err() {
+        if send(&mut writer, message).is_err() {
             break "the connection to the laptop failed";
         }
         last_sent = Instant::now();

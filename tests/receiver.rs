@@ -367,6 +367,23 @@ fn a_grant_expiring_after_leave_still_tells_the_pc() {
     );
 }
 
+/// What the PC's kill switch relies on (D-34): closing the connection ends the laptop's session
+/// and drops the grant, so connecting again asks the laptop's user again.
+#[test]
+fn closing_the_connection_drops_the_grant_so_the_user_is_asked_again() {
+    let (laptop, pc) = setup(input_only(), Some(HOUR));
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, KEY_A);
+    wait_until("key", || laptop.recorder.injected() == [KEY_A]);
+    drop(granted);
+    wait_until("keys released", || laptop.recorder.releases() == 1);
+    wait_until("indicator cleared", || laptop.shown.last() == Some(None));
+    assert_eq!(laptop.asked.load(Ordering::SeqCst), 1);
+    connect(&laptop, &pc).unwrap();
+    assert_eq!(laptop.asked.load(Ordering::SeqCst), 2);
+}
+
 #[test]
 fn a_dropped_connection_releases_held_keys() {
     let (laptop, pc) = setup(input_only(), Some(HOUR));

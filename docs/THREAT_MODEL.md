@@ -87,6 +87,14 @@ breaks caught (pin check off, frame check off, channel continuing after a failur
 - `Leave` gives up control for now but keeps the grant; `Ended` is sent whenever the grant
   itself ends, including while the PC is back on its own screen (found on the first real run,
   2 tests in `tests/receiver.rs`).
+- Kill switch (D-34, PC): left Ctrl+Alt+Shift+K by default, physical keys only (injected events
+  are ignored like all others). Checked before the hotkey; brings input back, sends `ReleaseAll`
+  and `Leave`, then the PC closes the connection, which ends the laptop's session and drops its
+  grant, so reconnecting needs the laptop's user again (`closing_the_connection_drops_the_grant_so_the_user_is_asked_again`).
+  Runs in the PC's hook thread, apart from the network loop. **Limit:** not yet its own process
+  with a watchdog (plan.md); if gremlan itself hangs, Windows removing the slow hook and
+  Ctrl+Alt+Del remain. The laptop's own way out is Ctrl+C on `gremlan receive` (Wayland gives no
+  global keys).
 - The laptop tells the PC which keys its edge needs held to cross back (`Control::EdgeKeys`,
   D-32). The PC accepts at most 4 valid key codes, none twice. A hostile laptop could only make
   the edge return harder; the hotkey and the PC's own release never depend on it.

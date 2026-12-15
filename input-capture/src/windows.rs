@@ -8,6 +8,9 @@
 //! Safety rules this file keeps:
 //! - Input always comes back here: on the hotkey, on `release()`, when the receiver of the
 //!   channel goes away, and when `WindowsCapture` is dropped (the hooks are removed).
+//! - The kill switch brings input back and from then on lets everything through, until the
+//!   owner (who polls `kill_switch_pressed`) closes the connection (D-34). It is checked before
+//!   the hotkey, so it works whatever the hotkey is.
 //! - A key or button pressed here is released here, even if the pointer crossed in between, so
 //!   nothing sticks on this machine. Keys held on the remote side get `ReleaseAll` on return.
 //! - Injected events (from other software, or from us) are never forwarded.
@@ -20,7 +23,9 @@
 
 use std::cell::RefCell;
 use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use gremlan_proto::{Axis, Edge, Event, State, MAX_MOTION_DELTA, MAX_SCROLL};
@@ -61,22 +66,44 @@ pub struct WindowsCapture {
     thread_id: u32,
     events: Receiver<Event>,
     thread: Option<JoinHandle<()>>,
+    killed: Arc<AtomicBool>,
+}
+
+/// What the hook thread needs to start.
+struct Setup {
+    remote: Rect,
+    exit_edge: Edge,
+    hotkey: Hotkey,
+    kill: Hotkey,
+    hold: HoldKeys,
+    killed: Arc<AtomicBool>,
 }
 
 impl WindowsCapture {
     /// Install the hooks. `remote` is the remote screen size, `exit_edge` the edge of this
-    /// desktop that leads to it, `hold` the keys each side's edge needs held (none: on touch).
+    /// desktop that leads to it, `hold` the keys each side's edge needs held (none: on touch),
+    /// `kill` the kill switch.
     pub fn start(
         remote: Rect,
         exit_edge: Edge,
         hotkey: Hotkey,
+        kill: Hotkey,
         hold: HoldKeys,
     ) -> Result<Self, CaptureError> {
         let (event_tx, event_rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel();
+        let killed = Arc::new(AtomicBool::new(false));
+        let setup = Setup {
+            remote,
+            exit_edge,
+            hotkey,
+            kill,
+            hold,
+            killed: Arc::clone(&killed),
+        };
         let thread = std::thread::Builder::new()
             .name("gremlan-capture".into())
-            .spawn(move || run_hook_thread(remote, exit_edge, hotkey, hold, event_tx, ready_tx))
+            .spawn(move || run_hook_thread(setup, event_tx, ready_tx))
             .map_err(|e| CaptureError::Thread(e.to_string()))?;
         let thread_id = ready_rx
             .recv()
@@ -85,7 +112,14 @@ impl WindowsCapture {
             thread_id,
             events: event_rx,
             thread: Some(thread),
+            killed,
         })
+    }
+
+    /// True once the kill switch was pressed. Input is already back here, and the final
+    /// `ReleaseAll` and `Leave` are waiting in `events`; send them, then close the connection.
+    pub fn kill_switch_pressed(&self) -> bool {
+        self.killed.load(Ordering::SeqCst)
     }
 
     /// Captured events to send to the remote machine, in order.
@@ -119,14 +153,15 @@ thread_local! {
     static STATE: RefCell<Option<HookState>> = const { RefCell::new(None) };
 }
 
-fn run_hook_thread(
-    remote: Rect,
-    exit_edge: Edge,
-    hotkey: Hotkey,
-    hold: HoldKeys,
-    events: Sender<Event>,
-    ready: Sender<Result<u32, CaptureError>>,
-) {
+fn run_hook_thread(setup: Setup, events: Sender<Event>, ready: Sender<Result<u32, CaptureError>>) {
+    let Setup {
+        remote,
+        exit_edge,
+        hotkey,
+        kill,
+        hold,
+        killed,
+    } = setup;
     // SAFETY: all calls below are plain Win32 calls on this thread with valid arguments; the
     // hook functions are `extern "system"` with the signature Windows expects.
     unsafe {
@@ -152,6 +187,8 @@ fn run_hook_thread(
             *state.borrow_mut() = Some(HookState {
                 crossing,
                 hotkey,
+                kill,
+                killed,
                 ownership: Ownership::new(),
                 events,
                 park,
@@ -244,6 +281,9 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
 struct HookState {
     crossing: Crossing,
     hotkey: Hotkey,
+    kill: Hotkey,
+    /// set by the kill switch; from then on every event passes through untouched
+    killed: Arc<AtomicBool>,
     events: Sender<Event>,
     /// which machine each held key and button belongs to
     ownership: Ownership,
@@ -254,6 +294,9 @@ struct HookState {
 impl HookState {
     /// Returns true to swallow the event (it went to the remote machine).
     fn on_key(&mut self, message: u32, info: &KBDLLHOOKSTRUCT) -> bool {
+        if self.killed.load(Ordering::SeqCst) {
+            return false;
+        }
         let state = match message {
             WM_KEYDOWN | WM_SYSKEYDOWN => State::Pressed,
             WM_KEYUP | WM_SYSKEYUP => State::Released,
@@ -267,6 +310,12 @@ impl HookState {
         };
 
         self.crossing.on_key(key, state);
+        if self.kill.on_key(key, state) {
+            // Queue ReleaseAll and Leave first, then tell the owner.
+            self.force_local();
+            self.killed.store(true, Ordering::SeqCst);
+            return true;
+        }
         if self.hotkey.on_key(key, state) {
             let transition = self.crossing.on_hotkey();
             self.apply(transition);
@@ -278,6 +327,9 @@ impl HookState {
 
     /// Returns true to swallow the event.
     fn on_mouse(&mut self, message: u32, info: &MSLLHOOKSTRUCT) -> bool {
+        if self.killed.load(Ordering::SeqCst) {
+            return false;
+        }
         if message == WM_MOUSEMOVE {
             return self.on_move(info.pt.x, info.pt.y);
         }
@@ -365,6 +417,7 @@ impl HookState {
     /// is listening any more.
     fn force_local(&mut self) {
         self.hotkey.reset();
+        self.kill.reset();
         self.crossing.reset_keys();
         self.ownership.reset();
         if let Some(Transition::ToLocal { x, y }) = self.crossing.on_disconnect() {

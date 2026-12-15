@@ -27,13 +27,16 @@ fn main() {
         bottom: 1080,
     };
     let hotkey = Hotkey::new(&DEFAULT_KEYS).expect("default hotkey is not empty");
-    let capture = match WindowsCapture::start(remote, Edge::Right, hotkey, HoldKeys::default()) {
-        Ok(capture) => capture,
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(1);
-        }
-    };
+    // Left Ctrl+Alt+Shift+K, as gremlan's default kill switch: gives input back at once.
+    let kill = Hotkey::new(&[29, 56, 42, 37]).expect("not empty");
+    let capture =
+        match WindowsCapture::start(remote, Edge::Right, hotkey, kill, HoldKeys::default()) {
+            Ok(capture) => capture,
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        };
     println!("capturing for {seconds} s; cross by the right edge or Ctrl+Alt+Shift+G");
 
     let deadline = Instant::now() + Duration::from_secs(seconds);

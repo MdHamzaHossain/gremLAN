@@ -21,7 +21,8 @@ and every security rule has been broken on purpose once to see a test fail.
 | Feature (v1) | State |
 |---|---|
 | Windows PC controls a Linux laptop's mouse and keyboard (tested on GNOME, Wayland) | Capture and injection built and tested on the machines; network link in progress |
-| Cross by the screen edge, or with a hotkey (Ctrl+Alt+Shift+G) that always brings input back | Built; PC -> T490s crossing seen working, return by edge fixed and not yet re-run |
+| Cross by the screen edge, or with a hotkey (Ctrl+Alt+Shift+G) that always brings input back | Built; tested PC -> T490s (cross, return by edge, cross again, hotkey) |
+| Kill switch (Ctrl+Alt+Shift+K): input back at once, connection closed, the laptop must allow again | Built, unit-tested; not yet run between machines |
 | Each machine chooses its own edges: cross on touch, or only while chosen keys are held; hotkey changeable (`gremlan settings`) | Built, unit-tested; not yet run between machines |
 | Pairing by a 6-digit code compared on both screens; device keys pinned | Built, tested over local TCP |
 | Per-device permissions (input, clipboard, files, each separate) and a time-limited input grant | Built, tested |
@@ -47,11 +48,12 @@ Then:
 | Laptop | `gremlan pair --listen` | waits 2 minutes for the PC; asks you to compare a 6-digit code and whether the PC may ask for control |
 | PC | `gremlan pair <laptop-ip>` | shows the same code; both sides must say yes |
 | Laptop | `gremlan receive` | waits for the PC; asks "allow?" each time it connects (1 hour by default) |
-| PC | `gremlan control <laptop-ip> --side right` | move past the right edge to cross; Ctrl+Alt+Shift+G comes back |
+| PC | `gremlan control <laptop-ip> --side right` | move past the right edge to cross; Ctrl+Alt+Shift+G comes back; Ctrl+Alt+Shift+K ends control and disconnects |
 | Either | `gremlan devices` | this device's key and the paired devices |
 | Either | `gremlan settings` | this machine's settings: `edge` (how its own screen's edges cross) and `hotkey` |
 | Either | `gremlan settings edge leftctrl` | cross out of this machine's screen only while left Ctrl is held (`auto`: on touch, the default) |
 | PC | `gremlan settings hotkey record` | press the new switch hotkey and let go (recording is Windows only; on Linux type keys like `leftctrl+leftshift`) |
+| PC | `gremlan settings killswitch record` | the same for the kill switch; it must differ from the hotkey by at least one key each way |
 
 `--edge` and `--hotkey` on `control` (and `--edge` on `receive`) change a setting for one run.
 

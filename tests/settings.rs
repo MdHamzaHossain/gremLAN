@@ -1,6 +1,6 @@
 //! Tests for `src/settings.rs`: the settings file and key names.
 
-use gremlan::settings::{self, Settings, DEFAULT_HOTKEY};
+use gremlan::settings::{self, Settings, DEFAULT_HOTKEY, DEFAULT_KILL_SWITCH};
 
 #[test]
 fn an_empty_file_gives_the_defaults() {
@@ -8,6 +8,11 @@ fn an_empty_file_gives_the_defaults() {
     assert_eq!(defaults, Settings::default());
     assert!(defaults.edge.is_empty(), "auto by default");
     assert_eq!(defaults.hotkey, DEFAULT_HOTKEY);
+    assert_eq!(defaults.kill_switch, DEFAULT_KILL_SWITCH);
+    assert_eq!(
+        settings::key_names(&defaults.kill_switch),
+        "leftctrl+leftalt+leftshift+k"
+    );
 }
 
 #[test]
@@ -17,10 +22,12 @@ fn settings_survive_saving_and_loading() {
         Settings {
             edge: vec![29],
             hotkey: vec![97, 34],
+            ..Settings::default()
         },
         Settings {
             edge: vec![29, 42, 56, 125],
             hotkey: vec![200],
+            ..Settings::default()
         },
     ] {
         assert_eq!(Settings::from_text(&settings.to_text()).unwrap(), settings);
@@ -32,6 +39,7 @@ fn the_written_file_reads_as_names() {
     let text = Settings {
         edge: vec![29, 42],
         hotkey: DEFAULT_HOTKEY.to_vec(),
+        ..Settings::default()
     }
     .to_text();
     assert!(text.contains("edge = leftctrl+leftshift\n"), "{text}");
@@ -89,6 +97,7 @@ fn load_without_a_file_gives_defaults_and_save_then_load_round_trips() {
     let changed = Settings {
         edge: vec![29],
         hotkey: vec![125, 34],
+        ..Settings::default()
     };
     settings::save(&dir, &changed).unwrap();
     assert_eq!(settings::load(&dir).unwrap(), changed);
@@ -102,4 +111,33 @@ fn a_huge_settings_file_is_refused() {
     std::fs::write(settings::settings_path(&dir), "#".repeat(64 * 1024 + 1)).unwrap();
     assert!(settings::load(&dir).unwrap_err().contains("too large"));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// ---------------- kill switch (D-34)
+
+#[test]
+fn the_kill_switch_is_saved_and_read_like_the_hotkey() {
+    let settings = Settings::from_text("killswitch = ctrl+alt+shift+esc").unwrap();
+    assert_eq!(settings.kill_switch, [29, 56, 42, 1]);
+    assert_eq!(Settings::from_text(&settings.to_text()).unwrap(), settings);
+    assert!(settings
+        .to_text()
+        .contains("killswitch = leftctrl+leftalt+leftshift+esc\n"));
+}
+
+#[test]
+fn a_kill_switch_overlapping_the_hotkey_is_refused() {
+    for text in [
+        // the same keys
+        "hotkey = ctrl+alt+shift+k",
+        // the hotkey fits inside the kill switch: pressing the kill switch would switch first
+        "hotkey = ctrl+alt+shift",
+        // the kill switch fits inside the hotkey
+        "killswitch = ctrl+alt\nhotkey = ctrl+alt+g",
+    ] {
+        let error = Settings::from_text(text).unwrap_err();
+        assert!(error.contains("must differ"), "{text:?}: {error}");
+    }
+    // Sharing some keys is fine, as the defaults do.
+    assert!(settings::check_shortcuts(&DEFAULT_HOTKEY, &DEFAULT_KILL_SWITCH).is_ok());
 }

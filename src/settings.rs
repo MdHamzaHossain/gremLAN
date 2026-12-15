@@ -1,4 +1,5 @@
-//! This machine's settings (D-32): how its own screen edges cross, and the switch hotkey.
+//! This machine's settings (D-32, D-34): how its own screen edges cross, the switch hotkey and
+//! the kill switch.
 //!
 //! A text file `settings` in the config folder, one `name = value` per line, `#` for comments:
 //!
@@ -6,6 +7,7 @@
 //! edge = auto                          # cross on touch
 //! edge = leftctrl                      # cross only while left Ctrl is held
 //! hotkey = leftctrl+leftalt+leftshift+g
+//! killswitch = leftctrl+leftalt+leftshift+k
 //! ```
 //!
 //! Keys are physical keys, named as in Linux's input codes (`leftctrl`, `a`, `f5`), or `key<n>`
@@ -23,6 +25,10 @@ use gremlan_proto::{KEY_CODES, MAX_EDGE_KEYS};
 /// accident and unlikely to clash with an app shortcut (D-14).
 pub const DEFAULT_HOTKEY: [u16; 4] = [29, 56, 42, 34];
 
+/// Left Ctrl + left Alt + left Shift + K (K for kill): ends control and closes the connection
+/// (D-34). Same hand shape as the hotkey, one key over.
+pub const DEFAULT_KILL_SWITCH: [u16; 4] = [29, 56, 42, 37];
+
 /// Largest settings file read. A real one is a few hundred bytes.
 const MAX_SETTINGS_FILE: u64 = 64 * 1024;
 
@@ -32,6 +38,8 @@ pub struct Settings {
     pub edge: Vec<u16>,
     /// keys that switch machines from anywhere (used by the controlling machine)
     pub hotkey: Vec<u16>,
+    /// keys that end control and close the connection (used by the controlling machine)
+    pub kill_switch: Vec<u16>,
 }
 
 impl Default for Settings {
@@ -39,6 +47,7 @@ impl Default for Settings {
         Self {
             edge: Vec::new(),
             hotkey: DEFAULT_HOTKEY.to_vec(),
+            kill_switch: DEFAULT_KILL_SWITCH.to_vec(),
         }
     }
 }
@@ -64,9 +73,11 @@ impl Settings {
             match name {
                 "edge" => settings.edge = parse_edge(value).map_err(at)?,
                 "hotkey" => settings.hotkey = parse_keys(value).map_err(at)?,
+                "killswitch" => settings.kill_switch = parse_keys(value).map_err(at)?,
                 other => return Err(at(format!("unknown setting `{other}`"))),
             }
         }
+        check_shortcuts(&settings.hotkey, &settings.kill_switch)?;
         Ok(settings)
     }
 
@@ -80,9 +91,13 @@ impl Settings {
              edge = {}\n\
              \n\
              # Switches machines from anywhere, when this machine controls another.\n\
-             hotkey = {}\n",
+             hotkey = {}\n\
+             \n\
+             # Ends control at once and closes the connection, when this machine controls another.\n\
+             killswitch = {}\n",
             edge_text(&self.edge),
-            key_names(&self.hotkey)
+            key_names(&self.hotkey),
+            key_names(&self.kill_switch)
         )
     }
 }
@@ -151,6 +166,20 @@ pub fn check_keys(keys: &[u16]) -> Result<(), String> {
         if keys[..i].contains(key) {
             return Err(format!("`{}` is given twice", key_name(*key)));
         }
+    }
+    Ok(())
+}
+
+/// The hotkey and the kill switch must not overlap: if one's keys were all inside the other's,
+/// pressing the bigger one would fire the smaller one on the way.
+pub fn check_shortcuts(hotkey: &[u16], kill_switch: &[u16]) -> Result<(), String> {
+    let inside = |a: &[u16], b: &[u16]| a.iter().all(|key| b.contains(key));
+    if inside(hotkey, kill_switch) || inside(kill_switch, hotkey) {
+        return Err(format!(
+            "the hotkey ({}) and the kill switch ({}) must differ by at least one key each",
+            key_names(hotkey),
+            key_names(kill_switch)
+        ));
     }
     Ok(())
 }
