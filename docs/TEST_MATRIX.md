@@ -28,10 +28,12 @@ their results up to that date; its "not yet tried" cells won't be run. v1 is tes
 | Clipboard portal on the laptop (probe, not gremLAN itself) | tested 2026-12-16, GNOME 50.6: RemoteDesktop v2 session with no devices (`types 0`) + Clipboard v1; after Hamza allowed the dialog: read (32 bytes), write (pasted "gremLAN portal probe"), new copy noticed (`SelectionOwnerChanged`, not owner) | — | probe removed afterwards |
 | Clipboard text: shortcut both ways, `send`/`get` on the PC | tested 2026-12-16 PC -> T490s (re-paired with clipboard both ways, GNOME dialog allowed) | — | |
 | Clipboard `send` on the laptop | tested 2026-12-16 after the fix in `09e94a2` (failed before: os error 11, non-blocking pipe) | — | |
-| Clipboard auto mode, KeePassXC copy refused | not yet tried | — | |
+| Clipboard auto mode (sent on crossing, both ways) | tested 2026-12-16 (`clipboard = auto` on both) | tested 2026-12-16 | |
+| Secret-marked copy refused on the PC (shortcut prints "Clipboard not sent") | tested 2026-12-16 with a test program setting the Windows mark | n/a | |
+| KeePassXC copy refused on the laptop (KDE password hint) | n/a | not yet tried | |
 | Clipboard permission kept across restarts | failing 2026-12-16, by design of GNOME 50: the dialog returns every start even with "remember" ticked; registering an app ID didn't help. xdg-desktop-portal-gnome 50.0 saves a session only with devices or screen-cast streams | — | known limit, README |
 | PC clipboard backend (read, write, secret marks incl. unreadable ones, size cap) | tested 2026-12-16 on the PC, again after the review fixes: `cargo test -p gremlan-clipboard --test windows -- --ignored` | n/a | |
-| Clipboard portal after the review fixes (`2306539`: serve loop, paste threads, LateClipboard) | not yet tried | — | restart `receive` to pick it up |
+| Clipboard portal after the review fixes (`2306539`, D-43 `69cbb92`) | — | tested 2026-12-16 (receive restarted on the new binary; auto mode and secret test) | |
 | File send and folder browse | not yet tried | not yet tried | |
 | Manual connect by IP | not yet tried | not yet tried | |
 
