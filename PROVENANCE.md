@@ -5,3 +5,4 @@ Every idea or piece taken from another project. Kind is `idea` or `code`. No cod
 | Source | Link | Licence | Kind | What we took | Our file |
 |---|---|---|---|---|---|
 | Lan Mouse `4819d87` | https://github.com/feschber/lan-mouse | GPL-3.0-or-later | idea | Crate-per-concern workspace, backend-per-file, `thiserror` errors, rustfmt width, CI shape | `docs/STYLE_REFERENCE.md` (code files arrive in task 2) |
+| Lan Mouse `4819d87` | https://github.com/feschber/lan-mouse (`input-event/src/lib.rs`, `input-event/src/scancode.rs`) | GPL-3.0-or-later | idea | evdev codes as the wire key format; 120-per-notch scroll units. Our encoding, limits and validation are our own | `gremlan-proto/src/event.rs` |

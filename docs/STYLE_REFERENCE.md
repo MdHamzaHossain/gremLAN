@@ -9,7 +9,7 @@ are conventions read from its files.
 |---|---|---|---|
 | Workspace | One crate per concern: `input-capture`, `input-emulation`, `input-event`, `lan-mouse-proto`, `lan-mouse-ipc`, plus `-cli` and `-gtk` front ends | One crate per concern: capture, injection, protocol, trust, clipboard, files, plus a binary crate | `Cargo.toml` (`[workspace]`) |
 | Platform backends | One file per backend inside the crate (`windows.rs`, `x11.rs`, `libei.rs`, `dummy.rs`), chosen by `cfg` | Same: one file per OS backend and a `dummy` backend for tests | `input-capture/src/`, `input-emulation/src/` |
-| Errors | `thiserror` enums per crate in `error.rs`, with messages like ``"error while capturing input: `{0}`"`` and `#[from]` for wrapped errors | Same shape: `error.rs` per crate, `thiserror`, human messages | `input-capture/src/error.rs` |
+| Errors | `thiserror` enums per crate in `error.rs`, with messages like ``"error while capturing input: `{0}`"`` and `#[from]` for wrapped errors | Same shape and message style: `error.rs` per crate, human messages. `Display` is written by hand until Hamza approves `thiserror` (D-8) | `input-capture/src/error.rs` |
 | Protocol docs | `///` comment on every public item; a `MAX_EVENT_SIZE` constant derived from field sizes | Same; every wire limit is a named constant with a comment | `lan-mouse-proto/src/lib.rs` |
 | Formatting | `rustfmt.toml`: `max_width = 100`, `tab_spaces = 4`, `style_edition = "2024"` | Same `max_width` and tabs. Our edition is chosen at task 2 | `rustfmt.toml` |
 | Package metadata | Each crate sets `description`, `license`, `repository`; workspace-wide `edition` and licence | Same, with our licence (D-7) | `input-capture/Cargo.toml` |
