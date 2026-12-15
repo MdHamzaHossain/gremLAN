@@ -152,6 +152,11 @@ impl InputGate {
         }
     }
 
+    /// The device and session in control right now, if any.
+    pub fn controller(&self) -> Option<(PublicKey, SessionId)> {
+        self.controller
+    }
+
     /// Who controls this machine right now, for the on-screen indicator.
     pub fn controlled_by(&self) -> Option<PublicKey> {
         self.controller.map(|(device, _)| device)

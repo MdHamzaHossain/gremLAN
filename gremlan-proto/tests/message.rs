@@ -23,6 +23,7 @@ fn every_control_message_survives_encoding() {
             seconds: MAX_GRANT_SECONDS,
         },
         Control::Ended,
+        Control::KeepAlive,
         Control::Screen {
             width: 1920,
             height: 1080,
@@ -60,6 +61,7 @@ fn control_messages_with_wrong_lengths_are_refused() {
         vec![0x43, 0, 0, 1],               // Granted one byte short
         vec![0x43, 0, 0, 0, 1, 0],         // Granted one byte long
         vec![0x44, 0],                     // Ended with a trailing byte
+        vec![0x46, 0],                     // KeepAlive with a trailing byte
         vec![0x45, 0, 0, 7, 128, 0, 0, 4], // Screen one byte short
         vec![0x40],                        // Hello without its length byte
         vec![0x40, 3, b'P', b'C'],         // Hello shorter than it says
@@ -77,7 +79,7 @@ fn control_messages_with_wrong_lengths_are_refused() {
 
 #[test]
 fn unknown_control_types_are_refused() {
-    for message_type in [0x07u8, 0x3f, 0x46, 0x80, 0xff] {
+    for message_type in [0x07u8, 0x3f, 0x47, 0x80, 0xff] {
         assert!(
             Message::decode(&[message_type]).is_err(),
             "{message_type:#x}"

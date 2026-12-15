@@ -27,6 +27,7 @@ const TYPE_REQUEST_INPUT: u8 = 0x42;
 const TYPE_GRANTED: u8 = 0x43;
 const TYPE_ENDED: u8 = 0x44;
 const TYPE_SCREEN: u8 = 0x45;
+const TYPE_KEEP_ALIVE: u8 = 0x46;
 
 /// The first control type byte; everything below is an input event.
 const FIRST_CONTROL_TYPE: u8 = TYPE_HELLO;
@@ -51,6 +52,9 @@ pub enum Control {
     Ended,
     /// receiver to controller: the receiver's screen size, for edge crossing
     Screen { width: u32, height: u32 },
+    /// controller to receiver, when idle: "still here". A receiver that hears nothing for a while
+    /// ends the session, so a dropped network can't leave a key held or control open.
+    KeepAlive,
 }
 
 impl Message {
@@ -73,6 +77,7 @@ impl Message {
                         out.extend_from_slice(&seconds.to_be_bytes());
                     }
                     Control::Ended => out.push(TYPE_ENDED),
+                    Control::KeepAlive => out.push(TYPE_KEEP_ALIVE),
                     Control::Screen { width, height } => {
                         out.push(TYPE_SCREEN);
                         out.extend_from_slice(&width.to_be_bytes());
@@ -133,6 +138,10 @@ impl Message {
                 exact(1)?;
                 Control::Ended
             }
+            TYPE_KEEP_ALIVE => {
+                exact(1)?;
+                Control::KeepAlive
+            }
             TYPE_SCREEN => {
                 exact(9)?;
                 Control::Screen {
@@ -173,7 +182,7 @@ impl Control {
                     }
                 }
             }
-            Control::Confirm | Control::RequestInput | Control::Ended => {}
+            Control::Confirm | Control::RequestInput | Control::Ended | Control::KeepAlive => {}
         }
         Ok(())
     }

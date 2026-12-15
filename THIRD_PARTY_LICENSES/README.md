@@ -7,6 +7,8 @@ build-time crates, with its licence files. All are compatible with GPL-3.0-or-la
 | Crate | Version | Licence | Built for | Files |
 |---|---|---|---|---|
 | aead | 0.6.1 | MIT OR Apache-2.0 | Windows, Linux | `aead-0.6.1/` |
+| async-trait | 0.1.92 | MIT OR Apache-2.0 | Linux | `async-trait-0.1.92/` |
+| bitflags | 2.13.2 | MIT OR Apache-2.0 | Linux | `bitflags-2.13.2/` |
 | blake2 | 0.11.0 | MIT OR Apache-2.0 | Windows, Linux | `blake2-0.11.0/` |
 | block-buffer | 0.12.2 | MIT OR Apache-2.0 | Windows, Linux | `block-buffer-0.12.2/` |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | Windows, Linux | `cfg-if-1.0.5/` |
@@ -20,20 +22,42 @@ build-time crates, with its licence files. All are compatible with GPL-3.0-or-la
 | curve25519-dalek | 5.1.0 | BSD-3-Clause | Windows, Linux | `curve25519-dalek-5.1.0/` |
 | curve25519-dalek-derive | 0.1.1 | MIT/Apache-2.0 | Windows, Linux | `curve25519-dalek-derive-0.1.1/` |
 | digest | 0.11.3 | MIT OR Apache-2.0 | Windows, Linux | `digest-0.11.3/` |
+| endi | 1.1.1 | MIT | Linux | `endi-1.1.1/` |
+| futures-core | 0.3.34 | MIT OR Apache-2.0 | Linux | `futures-core-0.3.34/` |
+| futures-io | 0.3.34 | MIT OR Apache-2.0 | Linux | `futures-io-0.3.34/` |
 | getrandom | 0.4.4 | MIT OR Apache-2.0 | Windows, Linux | `getrandom-0.4.4/` |
+| hex | 0.4.3 | MIT OR Apache-2.0 | Linux | `hex-0.4.3/` |
 | hybrid-array | 0.4.16 | MIT OR Apache-2.0 | Windows, Linux | `hybrid-array-0.4.16/` |
 | inout | 0.2.6 | MIT OR Apache-2.0 | Windows, Linux | `inout-0.2.6/` |
 | libc | 0.2.191 | MIT OR Apache-2.0 | Linux | `libc-0.2.191/` |
+| linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Linux | `linux-raw-sys-0.12.1/` |
+| ordered-stream | 0.2.0 | MIT OR Apache-2.0 | Linux | `ordered-stream-0.2.0/` |
+| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | Linux | `pin-project-lite-0.2.19/` |
 | poly1305 | 0.9.1 | Apache-2.0 OR MIT | Windows, Linux | `poly1305-0.9.1/` |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | Windows, Linux | `proc-macro2-1.0.107/` |
 | quote | 1.0.47 | MIT OR Apache-2.0 | Windows, Linux | `quote-1.0.47/` |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 | Windows, Linux | `rustc_version-0.4.1/` |
+| rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Linux | `rustix-1.1.6/` |
 | semver | 1.0.28 | MIT OR Apache-2.0 | Windows, Linux | `semver-1.0.28/` |
+| serde | 1.0.230 | MIT OR Apache-2.0 | Linux | `serde-1.0.230/` |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 | Linux | `serde_core-1.0.230/` |
+| serde_derive | 1.0.230 | MIT OR Apache-2.0 | Linux | `serde_derive-1.0.230/` |
+| serde_repr | 0.1.21 | MIT OR Apache-2.0 | Linux | `serde_repr-0.1.21/` |
 | snow | 0.10.3 | Apache-2.0 OR MIT | Windows, Linux | `snow-0.10.3/` |
+| socket2 | 0.6.7 | MIT OR Apache-2.0 | Linux | `socket2-0.6.7/` |
 | subtle | 2.6.1 | BSD-3-Clause | Windows, Linux | `subtle-2.6.1/` |
 | syn | 2.0.119 | MIT OR Apache-2.0 | Windows, Linux | `syn-2.0.119/` |
+| syn | 3.0.10 | MIT OR Apache-2.0 | Linux | `syn-3.0.10/` |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | Windows, Linux | `typenum-1.20.1/` |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | Windows, Linux | `unicode-ident-1.0.27/` |
 | universal-hash | 0.6.1 | MIT OR Apache-2.0 | Windows, Linux | `universal-hash-0.6.1/` |
+| uuid | 1.29.3 | Apache-2.0 OR MIT | Linux | `uuid-1.29.3/` |
 | windows-link | 0.101.0 | MIT OR Apache-2.0 | Windows | `windows-link-0.101.0/` |
 | windows-sys | 0.101.0 | MIT OR Apache-2.0 | Windows | `windows-sys-0.101.0/` |
+| winnow | 1.0.5 | MIT | Linux | `winnow-1.0.5/` |
+| zbus | 6.6.0 | MIT | Linux | `zbus-6.6.0/` |
+| zbus_macros | 6.6.0 | MIT | Linux | `zbus_macros-6.6.0/` |
+| zbus_utils | 6.2.0 | MIT | Linux | `zbus_utils-6.2.0/` |
+| zcheapstr | 1.4.0 | MIT | Linux | `zcheapstr-1.4.0/` |
+| zocket | 0.2.1 | MIT | Linux | `zocket-0.2.1/` |
+| zruntime | 0.2.5 | MIT | Linux | `zruntime-0.2.5/` |

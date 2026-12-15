@@ -14,3 +14,14 @@ description = "makes several machines act like one workspace: shared mouse and k
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
+
+[dependencies]
+gremlan-proto = { path = "gremlan-proto" }
+gremlan-trust = { path = "gremlan-trust" }
+
+[target.'cfg(windows)'.dependencies]
+input-capture = { path = "input-capture" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+input-injection = { path = "input-injection" }
+zbus = { version = "6.6.0", default-features = false, features = ["proxy", "default-rt"] }

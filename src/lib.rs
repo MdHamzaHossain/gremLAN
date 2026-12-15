@@ -1,0 +1,9 @@
+//! gremLAN: the commands that join the crates together (pairing, receiving input on the laptop,
+//! controlling it from the PC). The rules live in the crates; this only wires them.
+
+pub mod config;
+pub mod controller;
+#[cfg(target_os = "linux")]
+pub mod desktop;
+pub mod pairing;
+pub mod receiver;
