@@ -1,8 +1,116 @@
 # gremLAN
 
-Makes several machines act like one workspace: shared mouse and keyboard, clipboard and files.
+**A gremlin in your LAN that moves your cursor, spills your clipboard onto the other laptop and
+eats the wrong keystrokes.** The name fits the mischief of one mouse controlling three machines;
+the design makes sure the gremlin only does what you let it.
 
-Status: skeleton only. Nothing works yet. This README will only claim what has a test or a
-test-matrix cell behind it (`docs/TEST_MATRIX.md`).
+gremLAN makes your own machines act like one workspace: one mouse and keyboard across a Windows
+PC and Linux laptops, then a shared clipboard and files. It is built secure by design, because
+letting another machine type on yours is remote code execution: every permission is checked on
+the machine being controlled, and nothing travels unencrypted.
 
-Licence: GPL-3.0-or-later. See `CREDITS.md` for the projects that shaped it.
+> **Status: in development, not yet usable.** The pieces below are built and tested on real
+> machines, but the commands that join them have not run between two machines yet. Progress is
+> tracked in [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md).
+
+**190 tests pass on the Windows PC and 194 on each Linux laptop** (Fedora 44, Ubuntu 26.04),
+and every security rule has been broken on purpose once to see a test fail.
+
+## Features
+
+| Feature (v1) | State |
+|---|---|
+| Windows PC controls a Linux laptop's mouse and keyboard (tested on GNOME, Wayland) | Capture and injection built and tested on the machines; network link in progress |
+| Cross by the screen edge, or with a hotkey (Ctrl+Alt+Shift+G) that always brings input back | Built, unit-tested |
+| Pairing by a 6-digit code compared on both screens; device keys pinned | Built, tested over local TCP |
+| Per-device permissions (input, clipboard, files, each separate) and a time-limited input grant | Built, tested |
+| "Controlled by <device>" shown on the laptop; no input while it is locked | Built; lock state and notification checked on the T490s |
+| Shared clipboard (text, manual hotkey, automatic opt-in) | Planned |
+| Send files and browse a shared folder | Planned |
+| Connect by IP address when discovery is blocked | Planned |
+
+## Run the tests
+
+There is no command to run for users yet. The test suites:
+
+```sh
+cargo test --workspace                                      # everything that runs on this OS
+scripts/test-linux.sh user@laptop                           # cross-build, run on a Linux machine over SSH
+```
+
+| Command | What it shows |
+|---|---|
+| `cargo run -p input-capture --example capture_print -- 30` | Windows: prints captured input for 30 s, then gives it back |
+| `cargo build -p input-injection --example inject_demo --target x86_64-unknown-linux-musl` | Linux: a virtual mouse that traces a small square (needs access to `/dev/uinput`) |
+| `cargo build --example desktop_probe --target x86_64-unknown-linux-musl` | Linux: reads the lock state and shows a test notification |
+
+## How it works
+
+```
+PC (Windows)                                          Laptop (Linux)
+low-level hooks -> edge crossing -> encode  ==Noise==> pinned key? -> decode -> input gate -> uinput
+                                            encrypted  (handshake)              |
+                                            TCP 4250                   capability, grant for
+                                                                       this session, not locked,
+                                                                       Enter first, rate limit
+```
+
+The laptop decides everything about its own input. The PC cannot skip a check by being modified,
+because no check runs on the PC.
+
+```
+gremlan-proto/     the wire format: input events and control messages, strictly validated
+input-capture/     Windows: low-level hooks, edge crossing, hotkey, key ownership
+input-injection/   Linux: a uinput virtual device; blocks Magic SysRq and power keys
+gremlan-trust/     Noise channel, device keys, paired-device list, the input gate, private files
+src/               pairing, the laptop receiver, the PC side, GNOME lock state (D-Bus)
+docs/              threat model, test matrix, style reference
+```
+
+## Design decisions
+
+- **Every rule is enforced on the receiving machine**, at the protocol layer, and each one has
+  tests that allow, deny, and fail when the rule is deliberately broken.
+- **Noise XX with pinned keys** (`snow`): a device is known only by the key its handshake proved,
+  and the PC checks the laptop's key before revealing its own.
+- **Pairing alone allows nothing.** Input needs the capability *and* a grant from the laptop's
+  user for this connection (1 hour by default, 8 hours at most), which ends on disconnect.
+- **Fail closed:** if the laptop can't tell whether it is locked, it counts as locked; a silent
+  connection is ended after 15 s and every held key is released.
+- **Linux injection through `uinput`**, below the display server, so it doesn't depend on
+  the desktop's own APIs (tested on GNOME Wayland only so far).
+
+## Known limitations
+
+- Not usable yet: the commands that join the parts are being written.
+- Only one direction in v1: the PC controls the laptops, not the other way round.
+- GNOME's pointer acceleration can make the edge-return estimate drift; the hotkey always works.
+- An administrator or root on either machine can read the device key.
+- Tested so far on one Windows 11 PC, Fedora 44 and Ubuntu 26.04 laptops, all GNOME.
+
+## Documents
+
+- [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md): who might lie to a machine, what they'd gain,
+  what stops them, and what is built so far.
+- [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md): every feature on every machine: tested,
+  failing or not yet tried, with dates.
+- [`docs/STYLE_REFERENCE.md`](docs/STYLE_REFERENCE.md): the conventions taken from Lan Mouse.
+- [`CREDITS.md`](CREDITS.md) and [`PROVENANCE.md`](PROVENANCE.md): every idea taken from another
+  project, where it came from and where it lives here. No code has been copied.
+- [`THIRD_PARTY_LICENSES/`](THIRD_PARTY_LICENSES/): the licence of every dependency.
+
+## Built with
+
+Rust; `snow` (Noise protocol), `windows-sys` (Windows API), `libc` (Linux), `zbus` (D-Bus).
+Full list with licences in [`THIRD_PARTY_LICENSES/`](THIRD_PARTY_LICENSES/README.md).
+
+**AI tools used:** Claude Code (Claude Opus and Sonnet) wrote the code with Hamza directing and
+reviewing; Puku reviewed the design and code for security issues (its findings that came with a
+failing case were fixed).
+
+## Author
+
+Hamza. A personal project, inspired by [Lan Mouse](https://github.com/feschber/lan-mouse) and
+[Mousehop](https://github.com/jondkinney/mousehop) (ideas credited, not forked).
+
+Licence: GPL-3.0-or-later.
