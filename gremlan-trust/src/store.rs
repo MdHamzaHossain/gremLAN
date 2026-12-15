@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::fmt::{self, Display, Formatter};
 
 use crate::error::StoreError;
-use crate::identity::{PublicKey, KEY_LEN};
+use crate::identity::{parse_hex_key, to_hex, PublicKey};
 
 /// Longest device name, in characters.
 pub const MAX_NAME_LEN: usize = 64;
@@ -184,7 +184,7 @@ impl TrustStore {
              # Capabilities: none, or any of input,clipboard,files separated by commas.\n",
         );
         for (key, device) in &self.devices {
-            let hex: String = key.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+            let hex = to_hex(key.as_bytes());
             text.push_str(&format!("{hex} {} {}\n", device.capabilities, device.name));
         }
         text
@@ -223,14 +223,7 @@ impl TrustStore {
 }
 
 fn parse_key(hex: &str) -> Option<PublicKey> {
-    if hex.len() != KEY_LEN * 2 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let bytes: Vec<u8> = (0..KEY_LEN)
-        .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16))
-        .collect::<Result<_, _>>()
-        .ok()?;
-    PublicKey::from_bytes(&bytes)
+    PublicKey::from_bytes(&parse_hex_key(hex)?)
 }
 
 /// Invisible characters that change how text is laid out: line and paragraph separators,

@@ -66,3 +66,43 @@ impl Display for StoreError {
 }
 
 impl std::error::Error for StoreError {}
+
+/// Why the device key or the paired-device list couldn't be saved or loaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileError {
+    /// the file doesn't exist yet (first run, or nobody paired)
+    NotFound,
+    Io {
+        path: String,
+        reason: String,
+    },
+    /// someone other than the owner can read or write the file; it is not used
+    NotPrivate {
+        path: String,
+    },
+    /// the file is far larger than any real one; it is not read
+    TooLarge {
+        path: String,
+    },
+    BadKeyFile(String),
+    Store(StoreError),
+}
+
+impl Display for FileError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotFound => write!(f, "file not found"),
+            Self::Io { path, reason } => write!(f, "`{path}`: `{reason}`"),
+            Self::NotPrivate { path } => write!(
+                f,
+                "`{path}` can be read or changed by other users; refusing to use it. \
+                 Delete it and pair again"
+            ),
+            Self::TooLarge { path } => write!(f, "`{path}` is too large to be a gremLAN file"),
+            Self::BadKeyFile(reason) => write!(f, "invalid device key file: `{reason}`"),
+            Self::Store(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for FileError {}

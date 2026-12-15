@@ -85,6 +85,17 @@ breaks caught (pin check off, frame check off, channel continuing after a failur
   faked.
 - The paired-device list is read strictly: one bad line refuses the whole file.
 
+## Built so far (task 4, files on disk)
+`gremlan-trust/src/files.rs`; 13 tests in `gremlan-trust/tests/files.rs` (14 on Linux), run on
+the PC and both laptops; breaks caught: privacy check skipped, Windows access list not set, Linux
+files created `0644`.
+- T10 (rule 7): the device key and the paired-device list are owner-only (Linux `0600`; Windows a
+  protected access list with one entry, full access for the owner). Loading refuses either file if
+  anyone else could read or change it.
+- The key file holds only the private key; the public key is derived when it is read.
+- Saves are atomic (temporary file, then rename) and never write through a planted link.
+- Known limit: an administrator or root can still read both files.
+
 ## Not covered (known limits)
 - **The lock screen.** A device with a valid input grant can type into the laptop's lock screen
   (password guesses), and reach anything the lock screen allows. `[QUESTION]` refuse input while
