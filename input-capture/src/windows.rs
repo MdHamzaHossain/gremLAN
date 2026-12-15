@@ -1,0 +1,405 @@
+//! Windows capture through low-level keyboard and mouse hooks (`WH_KEYBOARD_LL`, `WH_MOUSE_LL`).
+//!
+//! The hooks run on their own thread with a message loop, as Windows requires. While the pointer
+//! is on this machine every event passes through untouched; `Crossing` watches the cursor. Once
+//! it crosses, events are swallowed here and sent on the channel as `gremlan_proto::Event`s, and
+//! the cursor is parked in the middle of the main screen so moves are never cut short by an edge.
+//!
+//! Safety rules this file keeps:
+//! - Input always comes back here: on the hotkey, on `release()`, when the receiver of the
+//!   channel goes away, and when `WindowsCapture` is dropped (the hooks are removed).
+//! - A key or button pressed here is released here, even if the pointer crossed in between, so
+//!   nothing sticks on this machine. Keys held on the remote side get `ReleaseAll` on return.
+//! - Injected events (from other software, or from us) are never forwarded.
+//! - The hook functions only update state and send on a channel, so they stay fast: Windows
+//!   silently removes a low-level hook that is too slow.
+//!
+//! Ideas, see PROVENANCE.md: low-level hooks on a dedicated thread that swallow events while
+//! forwarding them (Lan Mouse); parking the cursor at the screen centre and reading moves as
+//! offsets from it (Synergy lineage, now Deskflow; idea only, D-3). Code is our own.
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::ptr::null_mut;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::JoinHandle;
+
+use gremlan_proto::{Axis, Edge, Event, State};
+use windows_sys::Win32::Foundation::{GetLastError, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::UI::HiDpi::{
+    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, GetMessageW, GetSystemMetrics, PeekMessageW, PostThreadMessageW, SetCursorPos,
+    SetWindowsHookExW, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED,
+    LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP,
+    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1, XBUTTON2,
+};
+
+use crate::crossing::{Crossing, Focus, Rect, Transition};
+use crate::error::CaptureError;
+use crate::hotkey::Hotkey;
+use crate::scancode::windows_to_evdev;
+
+/// Thread message asking the hook thread to bring input back to this machine.
+const WM_GREMLAN_RELEASE: u32 = WM_APP + 1;
+
+// evdev button codes (linux/input-event-codes.h)
+const BTN_LEFT: u16 = 0x110;
+const BTN_RIGHT: u16 = 0x111;
+const BTN_MIDDLE: u16 = 0x112;
+const BTN_SIDE: u16 = 0x113;
+const BTN_EXTRA: u16 = 0x114;
+
+/// A running capture. Dropping it removes the hooks and returns input to this machine.
+pub struct WindowsCapture {
+    thread_id: u32,
+    events: Receiver<Event>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl WindowsCapture {
+    /// Install the hooks. `remote` is the remote screen size, `exit_edge` the edge of this
+    /// desktop that leads to it.
+    pub fn start(remote: Rect, exit_edge: Edge, hotkey: Hotkey) -> Result<Self, CaptureError> {
+        let (event_tx, event_rx) = mpsc::channel();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let thread = std::thread::Builder::new()
+            .name("gremlan-capture".into())
+            .spawn(move || run_hook_thread(remote, exit_edge, hotkey, event_tx, ready_tx))
+            .map_err(|e| CaptureError::Thread(e.to_string()))?;
+        let thread_id = ready_rx
+            .recv()
+            .map_err(|_| CaptureError::Thread("exited before it was ready".into()))??;
+        Ok(Self {
+            thread_id,
+            events: event_rx,
+            thread: Some(thread),
+        })
+    }
+
+    /// Captured events to send to the remote machine, in order.
+    pub fn events(&self) -> &Receiver<Event> {
+        &self.events
+    }
+
+    /// Bring input back to this machine now (connection lost, grant expired). Safe to call at
+    /// any time; does nothing if input is already here.
+    pub fn release(&self) {
+        // SAFETY: plain message post to a thread id we own; fails harmlessly if it has exited.
+        unsafe { PostThreadMessageW(self.thread_id, WM_GREMLAN_RELEASE, 0, 0) };
+    }
+}
+
+impl Drop for WindowsCapture {
+    fn drop(&mut self) {
+        // SAFETY: as in `release`. WM_QUIT ends the message loop, which removes the hooks.
+        unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0) };
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+// ---------------- hook thread
+
+thread_local! {
+    /// State for the hook functions. Windows calls them on the thread that installed the hooks,
+    /// so a thread-local is enough and no locking is needed.
+    static STATE: RefCell<Option<HookState>> = const { RefCell::new(None) };
+}
+
+fn run_hook_thread(
+    remote: Rect,
+    exit_edge: Edge,
+    hotkey: Hotkey,
+    events: Sender<Event>,
+    ready: Sender<Result<u32, CaptureError>>,
+) {
+    // SAFETY: all calls below are plain Win32 calls on this thread with valid arguments; the
+    // hook functions are `extern "system"` with the signature Windows expects.
+    unsafe {
+        // Physical pixels, so hook positions and screen sizes agree on scaled displays.
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let local = Rect {
+            left: GetSystemMetrics(SM_XVIRTUALSCREEN),
+            top: GetSystemMetrics(SM_YVIRTUALSCREEN),
+            right: GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            bottom: GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        };
+        let park = (
+            GetSystemMetrics(SM_CXSCREEN) / 2,
+            GetSystemMetrics(SM_CYSCREEN) / 2,
+        );
+        STATE.with(|state| {
+            *state.borrow_mut() = Some(HookState {
+                crossing: Crossing::new(local, remote, exit_edge),
+                hotkey,
+                events,
+                park,
+                local_keys: BTreeSet::new(),
+                local_buttons: BTreeSet::new(),
+            })
+        });
+
+        let module = GetModuleHandleW(std::ptr::null());
+        let keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), module, 0);
+        if keyboard.is_null() {
+            let _ = ready.send(Err(CaptureError::HookFailed {
+                hook: "keyboard",
+                code: GetLastError(),
+            }));
+            return;
+        }
+        let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), module, 0);
+        if mouse.is_null() {
+            let code = GetLastError();
+            UnhookWindowsHookEx(keyboard);
+            let _ = ready.send(Err(CaptureError::HookFailed {
+                hook: "mouse",
+                code,
+            }));
+            return;
+        }
+
+        // Create this thread's message queue before anyone posts to it.
+        let mut msg: MSG = std::mem::zeroed();
+        PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE);
+        let _ = ready.send(Ok(GetCurrentThreadId()));
+
+        // GetMessageW returns 0 on WM_QUIT and -1 on error; both end the loop.
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if msg.message == WM_GREMLAN_RELEASE {
+                with_state(|state| state.force_local());
+            }
+        }
+
+        with_state(|state| state.force_local());
+        unhook(keyboard);
+        unhook(mouse);
+    }
+}
+
+unsafe fn unhook(hook: HHOOK) {
+    // SAFETY: `hook` came from SetWindowsHookExW on this thread and is removed once.
+    unsafe { UnhookWindowsHookEx(hook) };
+}
+
+/// Run `f` on the hook state. Returns `None` (and the event passes through) if the state is
+/// missing or already borrowed, so a re-entrant call can never panic inside a hook.
+fn with_state<T>(f: impl FnOnce(&mut HookState) -> T) -> Option<T> {
+    STATE.with(|state| {
+        let mut guard = state.try_borrow_mut().ok()?;
+        guard.as_mut().map(f)
+    })
+}
+
+unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // Negative code: Windows says pass it on without looking.
+    if code >= 0 {
+        // SAFETY: for WH_KEYBOARD_LL with code >= 0, lparam points to a KBDLLHOOKSTRUCT.
+        let info = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
+        if info.flags & LLKHF_INJECTED == 0
+            && with_state(|s| s.on_key(wparam as u32, info)) == Some(true)
+        {
+            return 1;
+        }
+    }
+    // SAFETY: forwarding the same arguments Windows gave us.
+    unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) }
+}
+
+unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        // SAFETY: for WH_MOUSE_LL with code >= 0, lparam points to an MSLLHOOKSTRUCT.
+        let info = unsafe { &*(lparam as *const MSLLHOOKSTRUCT) };
+        if info.flags & LLMHF_INJECTED == 0
+            && with_state(|s| s.on_mouse(wparam as u32, info)) == Some(true)
+        {
+            return 1;
+        }
+    }
+    // SAFETY: as above.
+    unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) }
+}
+
+// ---------------- what the hooks decide
+
+struct HookState {
+    crossing: Crossing,
+    hotkey: Hotkey,
+    events: Sender<Event>,
+    /// where the cursor waits while input goes to the remote machine
+    park: (i32, i32),
+    /// keys and buttons whose press went to this machine, so their release goes here too
+    local_keys: BTreeSet<u16>,
+    local_buttons: BTreeSet<u16>,
+}
+
+impl HookState {
+    /// Returns true to swallow the event (it went to the remote machine).
+    fn on_key(&mut self, message: u32, info: &KBDLLHOOKSTRUCT) -> bool {
+        let state = match message {
+            WM_KEYDOWN | WM_SYSKEYDOWN => State::Pressed,
+            WM_KEYUP | WM_SYSKEYUP => State::Released,
+            _ => return false,
+        };
+        let extended = info.flags & LLKHF_EXTENDED != 0;
+        let Some(key) = windows_to_evdev(info.scanCode as u16, extended, info.vkCode as u16) else {
+            // Unknown key: fine to pass here, but never leak it here while the user is typing
+            // on the other machine.
+            return self.crossing.focus() == Focus::Remote;
+        };
+
+        if self.hotkey.on_key(key, state) {
+            let transition = self.crossing.on_hotkey();
+            self.apply(transition);
+            return true;
+        }
+
+        match self.crossing.focus() {
+            Focus::Local => {
+                match state {
+                    State::Pressed => self.local_keys.insert(key),
+                    State::Released => self.local_keys.remove(&key),
+                };
+                false
+            }
+            Focus::Remote => {
+                if state == State::Released && self.local_keys.remove(&key) {
+                    return false;
+                }
+                self.send(Event::Key { key, state });
+                true
+            }
+        }
+    }
+
+    /// Returns true to swallow the event.
+    fn on_mouse(&mut self, message: u32, info: &MSLLHOOKSTRUCT) -> bool {
+        if message == WM_MOUSEMOVE {
+            return self.on_move(info.pt.x, info.pt.y);
+        }
+        if message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL {
+            if self.crossing.focus() == Focus::Local {
+                return false;
+            }
+            // High word of mouseData is the signed wheel delta, 120 per notch. Positive is away
+            // from the user (up) and right, as in Linux REL_WHEEL and REL_HWHEEL.
+            let value = i32::from((info.mouseData >> 16) as u16 as i16);
+            let axis = if message == WM_MOUSEWHEEL {
+                Axis::Vertical
+            } else {
+                Axis::Horizontal
+            };
+            self.send(Event::Scroll { axis, value });
+            return true;
+        }
+        let Some((button, state)) = button_of(message, info.mouseData) else {
+            return false;
+        };
+        match self.crossing.focus() {
+            Focus::Local => {
+                match state {
+                    State::Pressed => self.local_buttons.insert(button),
+                    State::Released => self.local_buttons.remove(&button),
+                };
+                false
+            }
+            Focus::Remote => {
+                if state == State::Released && self.local_buttons.remove(&button) {
+                    return false;
+                }
+                self.send(Event::Button { button, state });
+                true
+            }
+        }
+    }
+
+    fn on_move(&mut self, x: i32, y: i32) -> bool {
+        match self.crossing.focus() {
+            Focus::Local => match self.crossing.on_local_position(x, y) {
+                Some(transition) => {
+                    self.apply(transition);
+                    true
+                }
+                None => false,
+            },
+            Focus::Remote => {
+                let dx = f64::from(x - self.park.0);
+                let dy = f64::from(y - self.park.1);
+                if dx == 0.0 && dy == 0.0 {
+                    return true;
+                }
+                match self.crossing.on_remote_motion(dx, dy) {
+                    Some(transition) => self.apply(transition),
+                    None => self.send(Event::Motion { dx, dy }),
+                }
+                true
+            }
+        }
+    }
+
+    fn apply(&mut self, transition: Transition) {
+        match transition {
+            Transition::ToRemote { edge } => {
+                self.send(Event::Enter { edge });
+                // `send` returns input here if nobody is listening; don't park it then.
+                if self.crossing.focus() == Focus::Remote {
+                    // SAFETY: plain Win32 call.
+                    unsafe { SetCursorPos(self.park.0, self.park.1) };
+                }
+            }
+            Transition::ToLocal { x, y } => {
+                self.send(Event::ReleaseAll);
+                self.send(Event::Leave);
+                // SAFETY: plain Win32 call.
+                unsafe { SetCursorPos(x, y) };
+            }
+        }
+    }
+
+    /// Bring input back without being asked by the user: release request, shutdown, or nobody
+    /// is listening any more.
+    fn force_local(&mut self) {
+        self.hotkey.reset();
+        if let Some(Transition::ToLocal { x, y }) = self.crossing.on_disconnect() {
+            let _ = self.events.send(Event::ReleaseAll);
+            let _ = self.events.send(Event::Leave);
+            // SAFETY: plain Win32 call.
+            unsafe { SetCursorPos(x, y) };
+        }
+    }
+
+    fn send(&mut self, event: Event) {
+        if self.events.send(event).is_err() {
+            // The receiver is gone: never keep swallowing input that goes nowhere.
+            self.force_local();
+        }
+    }
+}
+
+/// The evdev button and state for a Windows mouse button message.
+fn button_of(message: u32, mouse_data: u32) -> Option<(u16, State)> {
+    let x_button = || match (mouse_data >> 16) as u16 {
+        XBUTTON1 => Some(BTN_SIDE),
+        XBUTTON2 => Some(BTN_EXTRA),
+        _ => None,
+    };
+    match message {
+        WM_LBUTTONDOWN => Some((BTN_LEFT, State::Pressed)),
+        WM_LBUTTONUP => Some((BTN_LEFT, State::Released)),
+        WM_RBUTTONDOWN => Some((BTN_RIGHT, State::Pressed)),
+        WM_RBUTTONUP => Some((BTN_RIGHT, State::Released)),
+        WM_MBUTTONDOWN => Some((BTN_MIDDLE, State::Pressed)),
+        WM_MBUTTONUP => Some((BTN_MIDDLE, State::Released)),
+        WM_XBUTTONDOWN => x_button().map(|b| (b, State::Pressed)),
+        WM_XBUTTONUP => x_button().map(|b| (b, State::Released)),
+        _ => None,
+    }
+}

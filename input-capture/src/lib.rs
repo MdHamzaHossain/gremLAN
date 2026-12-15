@@ -5,5 +5,12 @@
 //! backend uses them.
 
 pub mod crossing;
+mod error;
 pub mod hotkey;
 pub mod scancode;
+#[cfg(windows)]
+mod windows;
+
+pub use error::CaptureError;
+#[cfg(windows)]
+pub use windows::WindowsCapture;

@@ -8,6 +8,7 @@ Acer = Ubuntu, GNOME on Wayland (192.168.1.14). Desktop details came from Hamza;
 
 | Feature | PC -> T490s | PC -> Acer | Notes |
 |---|---|---|---|
+| Windows capture alone (`capture_print` example) | — | — | PC only: not yet tried by a person (hooks install and remove cleanly, 2026-12-15, run by Claude) |
 | Input: mouse movement | not yet tried | not yet tried | |
 | Input: keyboard, letters and modifiers | not yet tried | not yet tried | |
 | Input: edge crossing and hotkey | not yet tried | not yet tried | |
