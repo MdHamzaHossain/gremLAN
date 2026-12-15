@@ -395,6 +395,7 @@ name = "gremlan"
 version = "0.1.0"
 dependencies = [
  "gremlan-clipboard",
+ "gremlan-files",
  "gremlan-proto",
  "gremlan-trust",
  "input-capture",

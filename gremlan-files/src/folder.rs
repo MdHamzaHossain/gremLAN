@@ -140,7 +140,7 @@ impl SharedFolder {
         if crate::space::free_bytes(parent).map_err(refusal)? < size {
             return Err(NoFolder::DiskFull);
         }
-        let (temp, file) = temp_file(parent)?;
+        let (temp, file) = temp_file(parent, "upload")?;
         Ok(Upload {
             temp,
             file: Some(file),
@@ -269,11 +269,12 @@ fn check_replace(existing: Option<&Metadata>, replace: bool) -> Result<(), NoFol
 
 /// A new hidden file in `folder` that nobody else is using (`create_new` never opens an
 /// existing file or follows a link).
-fn temp_file(folder: &Path) -> Result<(PathBuf, File), NoFolder> {
+/// `kind` is `upload` on a host, `download` on the asking side.
+pub(crate) fn temp_file(folder: &Path, kind: &str) -> Result<(PathBuf, File), NoFolder> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     loop {
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("{RESERVED_PREFIX}upload-{}-{number}", std::process::id());
+        let name = format!("{RESERVED_PREFIX}{kind}-{}-{number}", std::process::id());
         let path = folder.join(name);
         match File::options().write(true).create_new(true).open(&path) {
             Ok(file) => return Ok((path, file)),
@@ -291,7 +292,7 @@ fn modified(meta: &Metadata) -> u64 {
 }
 
 /// The reason to give the other side for a disk error. The details stay on the host.
-fn refusal(error: io::Error) -> NoFolder {
+pub(crate) fn refusal(error: io::Error) -> NoFolder {
     match error.kind() {
         ErrorKind::NotFound => NoFolder::NotFound,
         ErrorKind::AlreadyExists => NoFolder::Exists,

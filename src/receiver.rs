@@ -18,6 +18,12 @@
 //!   it looks secret (`gremlan_clipboard::outgoing`); a device may *ask* for it only while it
 //!   holds the input grant, so a paired device can't read it at any time unseen;
 //! - in auto mode it is sent when the controller crosses back (`Leave`).
+//!
+//! Shared folders (D-44, D-45): a connection whose first message is `OpenFolder` is a folder
+//! connection, never a control session (no grant, no clipboard, no input). `yours: true`: the
+//! other side browses this machine's folder, by what this machine's store allows it
+//! (`gremlan_files::Host`). `yours: false`: the other side (a PC, which this machine can't
+//! connect to) offers its folder; it is kept for this machine's terminal (`ask_folder`).
 
 use std::collections::HashMap;
 use std::net::{Shutdown, TcpListener, TcpStream};
@@ -27,6 +33,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use gremlan_clipboard::{Assembler, Clipboard};
+use gremlan_files::{Access, AskError, Asker, Host};
 use gremlan_proto::{Control, Event, Message, NoClipboard};
 use gremlan_trust::{
     Capability, Channel, ChannelReader, ChannelWriter, Decision, DeviceKey, InputGate, PublicKey,
@@ -51,6 +58,9 @@ pub const OUTGOING_QUEUE: usize = 64;
 
 /// A backstop for the writer thread: a single write blocked this long fails.
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long this machine waits for each answer when it uses another machine's folder.
+pub const FOLDER_ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Where input goes on this machine (uinput on Linux, a recorder in tests).
 pub trait Injector: Send {
@@ -90,6 +100,18 @@ pub struct Receiver {
     clipboard_auto: bool,
     /// programs whose copies are never sent (`clipboard-ignore`)
     ignored_apps: Vec<String>,
+    /// this machine's shared folder, or `Host::none()`
+    folder: Host,
+    /// folders other machines offered this one (`OpenFolder { yours: false }`)
+    offered: Mutex<Vec<Offered>>,
+    /// their sockets, kept apart so `cancel_folder` can reach one in use
+    offered_sockets: Mutex<Vec<(PublicKey, TcpStream)>>,
+}
+
+/// A folder another machine offered: ask it things with `Receiver::ask_folder`.
+struct Offered {
+    peer: PublicKey,
+    asker: Asker<TcpStream, TcpStream>,
 }
 
 struct State {
@@ -137,7 +159,96 @@ impl Receiver {
             clipboard: None,
             clipboard_auto: false,
             ignored_apps: Vec::new(),
+            folder: Host::none(),
+            offered: Mutex::new(Vec::new()),
+            offered_sockets: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Share this machine's folder (D-44). Without this, folder requests are answered
+    /// `NotShared` (or `NotAllowed`).
+    pub fn with_folder(mut self, host: Host) -> Self {
+        self.folder = host;
+        self
+    }
+
+    /// Whether some machine has offered its folder to this one.
+    pub fn folder_offered(&self) -> bool {
+        !lock_any(&self.offered).is_empty()
+    }
+
+    /// Use the folder the most recent machine offered. If the connection breaks (or is
+    /// cancelled), it is dropped; the offering machine opens a new one.
+    pub fn ask_folder<T>(
+        &self,
+        use_it: impl FnOnce(&mut Asker<TcpStream, TcpStream>) -> Result<T, AskError>,
+    ) -> Result<T, AskError> {
+        let Some(mut offered) = lock_any(&self.offered).pop() else {
+            return Err(AskError::Broken(
+                "no connected device offers its folder".into(),
+            ));
+        };
+        let result = use_it(&mut offered.asker);
+        if matches!(result, Err(AskError::Broken(_))) {
+            let mut sockets = lock_any(&self.offered_sockets);
+            for (_, socket) in sockets.iter().filter(|(peer, _)| *peer == offered.peer) {
+                let _ = socket.shutdown(Shutdown::Both);
+            }
+            sockets.retain(|(peer, _)| *peer != offered.peer);
+        } else {
+            lock_any(&self.offered).push(offered);
+        }
+        result
+    }
+
+    /// Stop any transfer with an offered folder now (the terminal's `cancel`). The partial file
+    /// is deleted by the transfer that was cut off.
+    pub fn cancel_folder(&self) {
+        for (_, socket) in lock_any(&self.offered_sockets).iter() {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
+
+    /// The first message decided this is a folder connection.
+    fn folder_connection(
+        &self,
+        mut reader: ChannelReader<TcpStream>,
+        mut writer: ChannelWriter<TcpStream>,
+        stream: TcpStream,
+        peer: PublicKey,
+        yours: bool,
+    ) -> Result<(), String> {
+        if yours {
+            let access = Access::of(&self.store, &peer);
+            let ended = self
+                .folder
+                .serve(&mut reader, &mut writer, &self.name_of(&peer), access);
+            // The asking side closes the connection when its command is done: not news.
+            return match ended {
+                Err(reason) if reason.starts_with("connection error") => Ok(()),
+                other => other,
+            };
+        }
+        stream
+            .set_read_timeout(Some(FOLDER_ANSWER_TIMEOUT))
+            .map_err(|e| e.to_string())?;
+        let socket = stream.try_clone().map_err(|e| e.to_string())?;
+        {
+            // One offer per machine: a new one replaces the last.
+            let mut sockets = lock_any(&self.offered_sockets);
+            for (_, old) in sockets.iter().filter(|(p, _)| *p == peer) {
+                let _ = old.shutdown(Shutdown::Both);
+            }
+            sockets.retain(|(p, _)| *p != peer);
+            sockets.push((peer, socket));
+        }
+        let mut offered = lock_any(&self.offered);
+        offered.retain(|o| o.peer != peer);
+        offered.push(Offered {
+            peer,
+            asker: Asker::new(reader, writer),
+        });
+        Ok(())
     }
 
     /// Share this machine's clipboard (D-36). `auto`: send it when the controller crosses back.
@@ -217,7 +328,6 @@ impl Receiver {
             .and_then(|()| stream.set_write_timeout(Some(WRITE_TIMEOUT)))
             .map_err(|e| e.to_string())?;
         let peer = *channel.peer();
-        let session = SessionId(self.next_session.fetch_add(1, Ordering::SeqCst));
         let (mut reader, mut writer) = channel.split().map_err(|e| e.to_string())?;
 
         let (width, height) = self.screen;
@@ -228,6 +338,14 @@ impl Receiver {
                 keys: self.edge_keys.clone(),
             },
         )?;
+        // The first message decides what this connection is (D-45). Nothing is registered
+        // before it, so a folder connection never becomes a session.
+        let first = Message::decode(&reader.receive().map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        if let Message::Control(Control::OpenFolder { yours }) = first {
+            return self.folder_connection(reader, writer, stream, peer, yours);
+        }
+        let session = SessionId(self.next_session.fetch_add(1, Ordering::SeqCst));
         let (queue, outgoing) = mpsc::sync_channel::<Control>(OUTGOING_QUEUE);
         let socket = stream.try_clone().map_err(|e| e.to_string())?;
         std::thread::spawn(move || {
@@ -246,7 +364,7 @@ impl Receiver {
             state.peers.insert(session, peer);
         }
 
-        let result = self.read_loop(&mut reader, peer, session);
+        let result = self.read_loop(&mut reader, peer, session, first);
 
         let mut state = self.lock_state();
         let before = state.gate.grant_holder();
@@ -265,11 +383,18 @@ impl Receiver {
         reader: &mut ChannelReader<TcpStream>,
         peer: PublicKey,
         session: SessionId,
+        first: Message,
     ) -> Result<(), String> {
         let mut incoming = Assembler::new();
+        let mut next = Some(first);
         loop {
-            let bytes = reader.receive().map_err(|e| e.to_string())?;
-            let message = Message::decode(&bytes).map_err(|e| e.to_string())?;
+            let message = match next.take() {
+                Some(message) => message,
+                None => {
+                    let bytes = reader.receive().map_err(|e| e.to_string())?;
+                    Message::decode(&bytes).map_err(|e| e.to_string())?
+                }
+            };
             match message {
                 Message::Input(event) => {
                     let left = self.on_input(peer, session, event);
@@ -534,6 +659,12 @@ impl Receiver {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+fn lock_any<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn lock(clipboard: &Mutex<Box<dyn Clipboard>>) -> MutexGuard<'_, Box<dyn Clipboard>> {

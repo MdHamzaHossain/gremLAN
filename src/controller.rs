@@ -7,11 +7,17 @@
 //! The PC's own clipboard rules (D-36) are here too, so they hold whatever the laptop does:
 //! laptop text is written only if the PC allows the laptop `clipboard-in` (`LaptopMessages`);
 //! the PC's text leaves only to a laptop with `clipboard-out` (`clipboard_for`).
+//!
+//! Shared folders (D-45): the PC opens every folder connection, since it listens on no port.
+//! `ask_folder` opens one to use the laptop's folder (the laptop decides what is allowed);
+//! `serve_folder` opens one the laptop may use for the PC's folder, decided here by what the PC
+//! allows the laptop (`gremlan_files::Host`).
 
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 use gremlan_clipboard::{Assembler, Clipboard};
+use gremlan_files::{Access, Asker, Host};
 use gremlan_proto::{Control, Message, NoClipboard};
 use gremlan_trust::{
     Capability, Channel, ChannelReader, ChannelWriter, DeviceKey, PublicKey, TrustStore,
@@ -176,6 +182,72 @@ pub fn clipboard_for(
         NoClipboard::Unavailable
     })?;
     gremlan_clipboard::outgoing(&copied, ignored_apps).map(gremlan_clipboard::pieces)
+}
+
+/// How long the PC waits for each answer when it uses the laptop's folder.
+pub const FOLDER_ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Open a connection for using the laptop's shared folder.
+pub fn ask_folder(
+    address: SocketAddr,
+    key: &DeviceKey,
+    store: &TrustStore,
+) -> Result<Asker<TcpStream, TcpStream>, String> {
+    let (channel, _) = open_folder(address, key, store, true, Some(FOLDER_ANSWER_TIMEOUT))?;
+    let (reader, writer) = channel.split().map_err(|e| e.to_string())?;
+    Ok(Asker::new(reader, writer))
+}
+
+/// Offer the PC's shared folder to the laptop, and answer its requests until the connection
+/// ends. Each request is checked against what this PC's store allows the laptop.
+pub fn serve_folder(
+    address: SocketAddr,
+    key: &DeviceKey,
+    store: &TrustStore,
+    host: &Host,
+) -> Result<(), String> {
+    // Waits for the laptop's user with no time limit; ended by the connection closing.
+    let (channel, laptop) = open_folder(address, key, store, false, None)?;
+    let name = store
+        .device(&laptop)
+        .map(|device| device.name.clone())
+        .unwrap_or_default();
+    let (mut reader, mut writer) = channel.split().map_err(|e| e.to_string())?;
+    host.serve(&mut reader, &mut writer, &name, Access::of(store, &laptop))
+}
+
+/// Connect, check the laptop's key, read past its greeting, and say this is a folder
+/// connection (`yours`: the PC will use the laptop's folder).
+fn open_folder(
+    address: SocketAddr,
+    key: &DeviceKey,
+    store: &TrustStore,
+    yours: bool,
+    answer_timeout: Option<Duration>,
+) -> Result<(Channel<TcpStream>, PublicKey), String> {
+    let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)
+        .map_err(|e| format!("cannot reach {address}: {e}"))?;
+    stream
+        .set_read_timeout(Some(CONNECT_TIMEOUT))
+        .map_err(|e| e.to_string())?;
+    let mut channel = Channel::connect(
+        stream.try_clone().map_err(|e| e.to_string())?,
+        key,
+        |peer| store.is_paired(peer),
+    )
+    .map_err(|e| e.to_string())?;
+    let laptop = *channel.peer();
+    for expected in ["the screen size", "the edge keys"] {
+        match receive_control(&mut channel)? {
+            Control::Screen { .. } | Control::EdgeKeys { .. } => {}
+            other => return Err(format!("expected {expected}, got {other:?}")),
+        }
+    }
+    send_control(&mut channel, Control::OpenFolder { yours })?;
+    stream
+        .set_read_timeout(answer_timeout)
+        .map_err(|e| e.to_string())?;
+    Ok((channel, laptop))
 }
 
 fn receive_control(channel: &mut Channel<TcpStream>) -> Result<Control, String> {
