@@ -1,0 +1,74 @@
+# Threat model
+
+Draft, 2026-12-15. Attacked by Puku (four reviews, `reviews/puku-*.md`, local only); still to be
+attacked by Hamza and Copilot before task 4 is closed.
+
+## In three lines
+1. **Who might lie to this machine:** any device on the same network (venue Wi-Fi, a teammate's
+   laptop, a compromised gadget), a device in the middle of the connection, and even a device we
+   paired, asking for more than it was given.
+2. **What they would gain:** typed keys on the receiving machine are commands run as its user
+   (remote input is remote code execution); plus the clipboard (passwords), files, and a reboot
+   through Magic SysRq.
+3. **What stops them:** a Noise handshake against pinned device keys, before any message is read;
+   capabilities and a time-limited input grant checked **by the receiver, on every message**;
+   Noise's message counters, which reject replayed and reordered messages.
+
+## Assets
+| Asset | Where | Why it matters |
+|---|---|---|
+| Keyboard and mouse of the receiving machine | `input-injection` | Typing = running commands as the user |
+| Clipboard | `gremlan-clipboard` (task 5) | Often holds passwords and tokens |
+| Shared folders | `gremlan-files` (task 6) | Read and write the user's files |
+| Device private key | key file on each machine | Whoever has it can pose as that device |
+| Pairing list (pinned keys, capabilities) | trust store file | Editing it grants capabilities |
+
+## Threats and what stops each
+Each row names the test that proves it, or "planned".
+
+| ID | Threat | Stopped by | Test |
+|---|---|---|---|
+| T1 | Unpaired device connects and sends input | Handshake completes, then the peer's static key is not pinned: connection closed before any message is decoded | planned: `an_unpaired_device_is_refused` |
+| T2 | Device in the middle (ARP spoofing) poses as the PC | It can't complete Noise XX without the PC's private key; a wrong static key is T1 | planned: `a_peer_with_the_wrong_key_is_refused` |
+| T3 | Recorded messages replayed, in the same or a new session | Noise transport nonces: a repeated or reordered message fails to decrypt. A new session has new keys, so old messages are noise | planned: `a_replayed_message_is_rejected`, `a_message_from_an_old_session_is_rejected` |
+| T4 | Paired clipboard-only device (teammate) sends input | Receiver checks the sender's capabilities on every message, not the sender's claim | planned: `input_without_the_input_capability_is_refused` |
+| T5 | Input continues after the grant expires, or the controller vanishes mid-drag | Grant has an expiry checked per message; on expiry or disconnect the receiver releases all keys | planned: `an_expired_grant_stops_input`, release tests exist in `input-injection` |
+| T6 | Two controllers at once | Only one device may hold an input grant at a time; a second is refused while the first is active | planned |
+| T7 | Malformed or oversized messages crash or confuse the receiver | Strict decoding (`gremlan-proto`), length-bounded frames | 20 tests in `gremlan-proto/tests/event.rs` |
+| T8 | Input reaches the kernel (Magic SysRq reboot) | Receiver drops non-modifier keys from a SysRq press until SysRq and Alt are both up, matching the kernel (D-16, D-19) | 9 tests in `input-injection/tests/translate.rs` |
+| T8b | Input reaches power or radio control (suspend on Fedora's power key, Wi-Fi off) | Receiver never injects or advertises power, sleep, suspend and radio keys (D-19) | `power_sleep_suspend_and_radio_keys_are_never_injected` |
+| T9 | Pairing intercepted (someone pairs as the PC during pairing) | Both screens show a short code derived from the handshake; the user confirms they match | planned |
+| T10 | Key file or trust store read or changed by another local user | File permissions: owner-only on Linux, user profile on Windows | planned |
+| T11 | Captured keys leak on the PC: the PC sends keystrokes (passwords) to the wrong machine | Input only flows to a device the user crossed to, over its pinned channel | covered by T1/T2 |
+| T12 | Software on the PC injects input to drive the laptop | Injected events are never forwarded (`input-capture/src/windows.rs`) | manual (needs a person) |
+
+## Rules for the trust layer (from the Puku review)
+These are requirements for task 4, each with the finding that produced it.
+1. **Pin the handshake's static key.** The receiver looks the peer up by the static public key
+   Noise authenticated, never by a name or id the peer sends (threat-model F9).
+2. **A grant is a tuple:** (device key, capability, session, expiry), held by the receiver. Editing
+   the trust store or ending the session revokes it at once (F2).
+3. **Input only after `Enter`.** The receiver refuses input from a granted device until it has
+   sent `Enter` in this session, and sets "controlled by <device>" then; `Leave`, `ReleaseAll`,
+   expiry and disconnect clear it. The visible indicator reads this state (F3, F8).
+4. **The receiver has its own clock.** Grant expiry fires from a local timer, not only when a
+   message arrives, and releases every held key (F6).
+5. **Frames are bounded.** Each frame has a length limit well under Noise's 65,535 bytes, and the
+   receiver limits events per second (F7).
+6. **Pairing code:** derived from the Noise handshake hash (so a device in the middle gets a
+   different code), at least 6 digits, one attempt per pairing, pairing mode times out (F4).
+7. **Key file permissions:** owner-only on Linux (`0600`), and an explicit owner-only DACL on
+   Windows rather than the inherited profile ACL (F10).
+
+## Not covered (known limits)
+- **The lock screen.** A device with a valid input grant can type into the laptop's lock screen
+  (password guesses), and reach anything the lock screen allows. `[QUESTION]` refuse input while
+  the receiver is locked (logind's `LockedHint`; Puku notes it flips slightly after the lock
+  appears)?
+- **The PC's own lock screen and UAC prompts.** Low-level hooks should not see the secure
+  desktop, so the PC's password should never be captured. Not yet tested (test matrix).
+- **Malware on either machine** with the user's rights can read the key file and act as that
+  device. gremLAN can't defend against its own user account being compromised.
+- **Denial of service** on the LAN (connection floods). Bounded by timeouts and one session per
+  device, not prevented.
+- **Elevated windows on Windows** don't receive or give up hooked input (Windows' own rule).

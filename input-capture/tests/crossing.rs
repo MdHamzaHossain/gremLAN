@@ -20,6 +20,7 @@ fn pc_with_laptop_on_the_right() -> Crossing {
         },
         Edge::Right,
     )
+    .unwrap()
 }
 
 #[test]
@@ -131,7 +132,8 @@ fn a_monitor_left_of_the_main_one_with_negative_coordinates_works() {
             bottom: 768,
         },
         Edge::Left,
-    );
+    )
+    .unwrap();
     assert_eq!(crossing.on_local_position(-1919, 540), None);
     assert_eq!(
         crossing.on_local_position(-1920, 540),
@@ -160,11 +162,81 @@ fn different_screen_sizes_keep_the_position_in_proportion() {
             bottom: 768,
         },
         Edge::Right,
-    );
+    )
+    .unwrap();
     crossing.on_local_position(2559, 720); // halfway down
                                            // Halfway down there, then straight back: lands exactly where it left.
     assert_eq!(
         crossing.on_remote_motion(-1.0, 0.0),
         Some(Transition::ToLocal { x: 2558, y: 720 })
     );
+}
+
+// ---------------- screen sizes that can't be real are refused
+// The remote size will come over the network, so it must not be able to panic or overflow the
+// sender (found by Puku, reviews/puku-proto-decoder.md P1, P2, P5).
+
+fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
+    Rect {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
+#[test]
+fn an_empty_or_inside_out_screen_is_refused() {
+    let good = rect(0, 0, 1920, 1080);
+    for bad in [
+        rect(0, 0, 0, 0),
+        rect(0, 0, 1, 1080),
+        rect(0, 0, 1920, 1),
+        rect(100, 0, 50, 1080),
+        rect(0, 500, 1920, 100),
+    ] {
+        assert!(
+            Crossing::new(good, bad, Edge::Right).is_none(),
+            "remote {bad:?}"
+        );
+        assert!(
+            Crossing::new(bad, good, Edge::Right).is_none(),
+            "local {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn a_screen_with_extreme_coordinates_is_refused() {
+    let good = rect(0, 0, 1920, 1080);
+    for bad in [
+        rect(i32::MIN, 0, i32::MAX, 1080),
+        rect(0, 0, i32::MAX, 1080),
+        rect(i32::MAX - 10, 0, i32::MAX, 1080),
+        rect(0, i32::MIN, 1920, 0),
+    ] {
+        assert!(
+            Crossing::new(good, bad, Edge::Right).is_none(),
+            "remote {bad:?}"
+        );
+        assert!(
+            Crossing::new(bad, good, Edge::Right).is_none(),
+            "local {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn the_smallest_and_largest_allowed_screens_work_both_ways() {
+    let mut small = Crossing::new(rect(0, 0, 1920, 1080), rect(0, 0, 2, 2), Edge::Right).unwrap();
+    small.on_local_position(1919, 0);
+    assert_eq!(small.on_remote_motion(1.0, 1.0), None);
+    assert!(small.on_remote_motion(-5.0, 0.0).is_some());
+
+    let max = input_capture::crossing::MAX_SCREEN_SIDE;
+    let mut large =
+        Crossing::new(rect(-max, -max, 0, 0), rect(0, 0, max, max), Edge::Left).unwrap();
+    large.on_local_position(-max, -1);
+    assert_eq!(large.on_remote_motion(-1.0, 0.0), None);
+    assert!(large.on_remote_motion(10.0, 0.0).is_some());
 }

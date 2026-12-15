@@ -19,12 +19,11 @@
 //! offsets from it (Synergy lineage, now Deskflow; idea only, D-3). Code is our own.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
 use std::ptr::null_mut;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
-use gremlan_proto::{Axis, Edge, Event, State};
+use gremlan_proto::{Axis, Edge, Event, State, MAX_MOTION_DELTA, MAX_SCROLL};
 use windows_sys::Win32::Foundation::{GetLastError, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
@@ -44,6 +43,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use crate::crossing::{Crossing, Focus, Rect, Transition};
 use crate::error::CaptureError;
 use crate::hotkey::Hotkey;
+use crate::ownership::{Ownership, Route};
 use crate::scancode::windows_to_evdev;
 
 /// Thread message asking the hook thread to bring input back to this machine.
@@ -136,14 +136,17 @@ fn run_hook_thread(
             GetSystemMetrics(SM_CXSCREEN) / 2,
             GetSystemMetrics(SM_CYSCREEN) / 2,
         );
+        let Some(crossing) = Crossing::new(local, remote, exit_edge) else {
+            let _ = ready.send(Err(CaptureError::InvalidScreen { local, remote }));
+            return;
+        };
         STATE.with(|state| {
             *state.borrow_mut() = Some(HookState {
-                crossing: Crossing::new(local, remote, exit_edge),
+                crossing,
                 hotkey,
+                ownership: Ownership::new(),
                 events,
                 park,
-                local_keys: BTreeSet::new(),
-                local_buttons: BTreeSet::new(),
             })
         });
 
@@ -234,11 +237,10 @@ struct HookState {
     crossing: Crossing,
     hotkey: Hotkey,
     events: Sender<Event>,
+    /// which machine each held key and button belongs to
+    ownership: Ownership,
     /// where the cursor waits while input goes to the remote machine
     park: (i32, i32),
-    /// keys and buttons whose press went to this machine, so their release goes here too
-    local_keys: BTreeSet<u16>,
-    local_buttons: BTreeSet<u16>,
 }
 
 impl HookState {
@@ -262,22 +264,7 @@ impl HookState {
             return true;
         }
 
-        match self.crossing.focus() {
-            Focus::Local => {
-                match state {
-                    State::Pressed => self.local_keys.insert(key),
-                    State::Released => self.local_keys.remove(&key),
-                };
-                false
-            }
-            Focus::Remote => {
-                if state == State::Released && self.local_keys.remove(&key) {
-                    return false;
-                }
-                self.send(Event::Key { key, state });
-                true
-            }
-        }
+        self.route(key, state, Event::Key { key, state })
     }
 
     /// Returns true to swallow the event.
@@ -291,7 +278,10 @@ impl HookState {
             }
             // High word of mouseData is the signed wheel delta, 120 per notch. Positive is away
             // from the user (up) and right, as in Linux REL_WHEEL and REL_HWHEEL.
-            let value = i32::from((info.mouseData >> 16) as u16 as i16);
+            // A free-spinning wheel can report more than the protocol allows in one event; clamp
+            // rather than have the event refused (Puku, reviews/puku-proto-decoder.md P3).
+            let value =
+                i32::from((info.mouseData >> 16) as u16 as i16).clamp(-MAX_SCROLL, MAX_SCROLL);
             let axis = if message == WM_MOUSEWHEEL {
                 Axis::Vertical
             } else {
@@ -303,19 +293,16 @@ impl HookState {
         let Some((button, state)) = button_of(message, info.mouseData) else {
             return false;
         };
-        match self.crossing.focus() {
-            Focus::Local => {
-                match state {
-                    State::Pressed => self.local_buttons.insert(button),
-                    State::Released => self.local_buttons.remove(&button),
-                };
-                false
-            }
-            Focus::Remote => {
-                if state == State::Released && self.local_buttons.remove(&button) {
-                    return false;
-                }
-                self.send(Event::Button { button, state });
+        self.route(button, state, Event::Button { button, state })
+    }
+
+    /// Send a key or button event where `Ownership` says. Returns true to swallow it here.
+    fn route(&mut self, code: u16, state: State, event: Event) -> bool {
+        match self.ownership.route(code, state, self.crossing.focus()) {
+            Route::Local => false,
+            Route::Swallow => true,
+            Route::Remote => {
+                self.send(event);
                 true
             }
         }
@@ -331,8 +318,9 @@ impl HookState {
                 None => false,
             },
             Focus::Remote => {
-                let dx = f64::from(x - self.park.0);
-                let dy = f64::from(y - self.park.1);
+                // Clamp so the estimate and what is sent never disagree (puku-proto-decoder P4).
+                let dx = f64::from(x - self.park.0).clamp(-MAX_MOTION_DELTA, MAX_MOTION_DELTA);
+                let dy = f64::from(y - self.park.1).clamp(-MAX_MOTION_DELTA, MAX_MOTION_DELTA);
                 if dx == 0.0 && dy == 0.0 {
                     return true;
                 }
@@ -368,6 +356,7 @@ impl HookState {
     /// is listening any more.
     fn force_local(&mut self) {
         self.hotkey.reset();
+        self.ownership.reset();
         if let Some(Transition::ToLocal { x, y }) = self.crossing.on_disconnect() {
             let _ = self.events.send(Event::ReleaseAll);
             let _ = self.events.send(Event::Leave);

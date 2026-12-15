@@ -77,7 +77,7 @@ fn scroll_at_exactly_the_limit_is_accepted() {
 
 #[test]
 fn first_and_last_key_of_each_allowed_range_are_accepted() {
-    for key in [1, 0xff, 0x160, 0x21f, 0x224, 0x2bf] {
+    for key in [1, 0x63, 0xff] {
         round_trip(Event::Key {
             key,
             state: State::Pressed,
@@ -89,12 +89,12 @@ fn first_and_last_key_of_each_allowed_range_are_accepted() {
 fn encoding_is_big_endian_and_fixed() {
     // Pins the wire format: if this changes, old and new versions can no longer talk.
     let bytes = Event::Key {
-        key: 0x0170,
+        key: 0x00ab,
         state: State::Pressed,
     }
     .encode()
     .unwrap();
-    assert_eq!(bytes, vec![3, 0x01, 0x70, 1]);
+    assert_eq!(bytes, vec![3, 0x00, 0xab, 1]);
 }
 
 // ---------------- malformed framing
@@ -222,9 +222,10 @@ fn a_mouse_button_sent_as_a_key_is_refused() {
 }
 
 #[test]
-fn a_gamepad_button_sent_as_a_key_is_refused() {
-    // D-pad and BTN_TRIGGER_HAPPY: accepting them made our device look like a joystick.
-    for key in [0x220u16, 0x223, 0x2c0, 0x2e7, 0x2ff] {
+fn a_gamepad_button_or_code_above_0xff_sent_as_a_key_is_refused() {
+    // D-pad and BTN_TRIGGER_HAPPY made our device look like a joystick; nothing we send needs the
+    // rest of 0x160 and up.
+    for key in [0x160u16, 0x220, 0x223, 0x230, 0x2c0, 0x2e7, 0x2ff] {
         let [high, low] = key.to_be_bytes();
         assert!(
             matches!(

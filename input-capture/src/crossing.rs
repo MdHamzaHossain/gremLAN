@@ -10,6 +10,14 @@
 
 use gremlan_proto::Edge;
 
+/// Widest or tallest screen area accepted, in pixels. Eight 8K screens side by side are 61,440
+/// wide. Bounding the size keeps every sum in this file far from i32 overflow.
+pub const MAX_SCREEN_SIDE: i32 = 65_536;
+
+/// Furthest a screen edge may be from 0. Windows places monitors around the main one, so left and
+/// top can be negative, but never this far.
+pub const MAX_SCREEN_OFFSET: i32 = 1 << 20;
+
 /// A screen area in pixels: left and top inclusive, right and bottom exclusive. Windows may give
 /// negative left or top when a monitor sits left of or above the main one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +29,19 @@ pub struct Rect {
 }
 
 impl Rect {
+    /// At least 2 pixels each way (so a cursor can be one pixel inside an edge), at most
+    /// `MAX_SCREEN_SIDE`, and not placed absurdly far from 0.
+    fn is_plausible(&self) -> bool {
+        let offset = -MAX_SCREEN_OFFSET..=MAX_SCREEN_OFFSET;
+        let side = 2..=MAX_SCREEN_SIDE;
+        offset.contains(&self.left)
+            && offset.contains(&self.top)
+            && offset.contains(&self.right)
+            && offset.contains(&self.bottom)
+            && side.contains(&(self.right - self.left))
+            && side.contains(&(self.bottom - self.top))
+    }
+
     /// Distance from the first to the last pixel column (width - 1, at least 1). Scaling by this
     /// in both directions maps first to first and last to last, so a round trip doesn't drift.
     fn span_x(&self) -> f64 {
@@ -64,16 +85,20 @@ pub struct Crossing {
 
 impl Crossing {
     /// `local` is the whole local desktop, `remote` the remote screen size (left and top 0),
-    /// `exit_edge` the local edge that leads to the remote machine.
-    pub fn new(local: Rect, remote: Rect, exit_edge: Edge) -> Self {
-        Self {
+    /// `exit_edge` the local edge that leads to the remote machine. `None` if either screen
+    /// can't be real (see `Rect::is_plausible`), since the remote size comes from the network.
+    pub fn new(local: Rect, remote: Rect, exit_edge: Edge) -> Option<Self> {
+        if !local.is_plausible() || !remote.is_plausible() {
+            return None;
+        }
+        Some(Self {
             local,
             remote,
             exit_edge,
             focus: Focus::Local,
             remote_x: 0.0,
             remote_y: 0.0,
-        }
+        })
     }
 
     pub fn focus(&self) -> Focus {

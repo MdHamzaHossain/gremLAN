@@ -1,5 +1,7 @@
 use std::fmt::{self, Display, Formatter};
 
+use crate::crossing::Rect;
+
 /// Why input capture could not start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CaptureError {
@@ -7,6 +9,8 @@ pub enum CaptureError {
     HookFailed { hook: &'static str, code: u32 },
     /// the capture thread could not be started or stopped before reporting back
     Thread(String),
+    /// a screen size that can't be real (too small, too large, or inside out)
+    InvalidScreen { local: Rect, remote: Rect },
 }
 
 impl Display for CaptureError {
@@ -19,6 +23,12 @@ impl Display for CaptureError {
                 )
             }
             Self::Thread(reason) => write!(f, "capture thread failed: `{reason}`"),
+            Self::InvalidScreen { local, remote } => {
+                write!(
+                    f,
+                    "invalid screen size: local `{local:?}`, remote `{remote:?}`"
+                )
+            }
         }
     }
 }

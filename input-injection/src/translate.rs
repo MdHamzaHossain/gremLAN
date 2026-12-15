@@ -10,10 +10,16 @@
 //!   would drop it anyway, and the held set stays true.
 //! - Fractions of a pixel and of a scroll notch are carried over, not lost, so slow movement
 //!   isn't eaten.
-//! - While SysRq (Print Screen) is held, only modifier keys get through. Linux's Magic SysRq
-//!   runs Alt+SysRq+<key> in the kernel, below the desktop and even on the lock screen; on Ubuntu
-//!   (`kernel.sysrq=176`) Alt+SysRq+B reboots at once. Granting "input" must not grant that.
-//!   Alt+Print and Shift+Print screenshots still work.
+//! - Every event is validated again here, so an event built in code (not decoded) can't
+//!   overflow a remainder or jump the cursor.
+//! - Magic SysRq can't be reached. Linux runs Alt+SysRq+<key> in the kernel, below the desktop
+//!   and on the lock screen; on Ubuntu (`kernel.sysrq=176`) Alt+SysRq+B reboots at once. Once
+//!   SysRq is pressed, only modifiers get through until SysRq **and** Alt are both released,
+//!   because the kernel stays in SysRq mode while Alt is held (D-16, D-19). Alt+Print and
+//!   Shift+Print screenshots still work.
+//! - Power, sleep, suspend and radio keys are never injected: on both laptops GNOME acts on them
+//!   (suspend on Fedora) even on the lock screen, and turning the radio off cuts the very
+//!   connection we're controlled over (D-19).
 
 use std::collections::BTreeSet;
 
@@ -33,8 +39,15 @@ pub const REL_HWHEEL_HI_RES: u16 = 0x0c;
 
 // keys used by the SysRq rule
 const KEY_SYSRQ: u16 = 99;
+const ALTS: [u16; 2] = [56, 100];
 /// left/right Ctrl, Shift, Alt and Meta: none of them is a SysRq command key
 const MODIFIERS: [u16; 8] = [29, 97, 42, 54, 56, 100, 125, 126];
+
+/// Keys that act outside "control of the desktop", never injected and never advertised:
+/// KEY_POWER, KEY_SLEEP, KEY_SUSPEND, and the radio keys KEY_BLUETOOTH, KEY_WLAN, KEY_UWB,
+/// KEY_WWAN, KEY_RFKILL (linux/input-event-codes.h). Our device is tagged `power-switch` on
+/// both laptops (udevadm, 2026-12-15).
+pub const SYSTEM_KEYS: [u16; 8] = [116, 142, 205, 237, 238, 239, 246, 247];
 
 /// Scroll units per wheel notch, for the legacy `REL_WHEEL` and `REL_HWHEEL` codes.
 const UNITS_PER_NOTCH: i32 = 120;
@@ -65,6 +78,8 @@ pub struct Translator {
     /// scroll units not yet sent as whole legacy notches
     notch_remainder_vertical: i32,
     notch_remainder_horizontal: i32,
+    /// set when SysRq is pressed, cleared once SysRq and both Alts are up
+    sysrq_armed: bool,
 }
 
 impl Translator {
@@ -76,6 +91,9 @@ impl Translator {
     /// event changes nothing.
     pub fn translate(&mut self, event: Event) -> Vec<RawEvent> {
         let mut out = Vec::new();
+        if event.validate().is_err() {
+            return out;
+        }
         match event {
             Event::Motion { dx, dy } => self.motion(dx, dy, &mut out),
             Event::Button { button, state } => self.press_or_release(button, state, &mut out),
@@ -116,13 +134,16 @@ impl Translator {
     }
 
     fn press_or_release(&mut self, code: u16, state: State, out: &mut Vec<RawEvent>) {
-        if state == State::Pressed && self.is_blocked_by_sysrq(code) {
+        if state == State::Pressed
+            && (SYSTEM_KEYS.contains(&code) || self.is_blocked_by_sysrq(code))
+        {
             return;
         }
         let changed = match state {
             State::Pressed => self.held.insert(code),
             State::Released => self.held.remove(&code),
         };
+        self.update_sysrq_armed(code, state);
         if changed {
             let value = match state {
                 State::Pressed => 1,
@@ -134,7 +155,17 @@ impl Translator {
 
     /// True if pressing `code` now could complete a Magic SysRq command.
     fn is_blocked_by_sysrq(&self, code: u16) -> bool {
-        self.held.contains(&KEY_SYSRQ) && code != KEY_SYSRQ && !MODIFIERS.contains(&code)
+        self.sysrq_armed && code != KEY_SYSRQ && !MODIFIERS.contains(&code)
+    }
+
+    fn update_sysrq_armed(&mut self, code: u16, state: State) {
+        if code == KEY_SYSRQ && state == State::Pressed {
+            self.sysrq_armed = true;
+        }
+        let alt_held = ALTS.iter().any(|alt| self.held.contains(alt));
+        if !self.held.contains(&KEY_SYSRQ) && !alt_held {
+            self.sysrq_armed = false;
+        }
     }
 
     fn scroll(&mut self, axis: Axis, value: i32, out: &mut Vec<RawEvent>) {
@@ -173,6 +204,7 @@ impl Translator {
         self.remainder_y = 0.0;
         self.notch_remainder_vertical = 0;
         self.notch_remainder_horizontal = 0;
+        self.sysrq_armed = false;
     }
 }
 

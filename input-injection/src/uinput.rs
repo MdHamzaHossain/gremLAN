@@ -18,7 +18,7 @@ use gremlan_proto::{Event, BUTTON_CODES, KEY_CODES};
 use crate::error::InjectionError;
 use crate::translate::{
     RawEvent, Translator, EV_KEY, EV_REL, EV_SYN, REL_HWHEEL, REL_HWHEEL_HI_RES, REL_WHEEL,
-    REL_WHEEL_HI_RES, REL_X, REL_Y,
+    REL_WHEEL_HI_RES, REL_X, REL_Y, SYSTEM_KEYS,
 };
 
 const DEVICE_PATH: &CStr = c"/dev/uinput";
@@ -72,10 +72,9 @@ impl UinputDevice {
         set_bit(&fd, UI_SET_EVBIT, EV_SYN)?;
         set_bit(&fd, UI_SET_EVBIT, EV_KEY)?;
         set_bit(&fd, UI_SET_EVBIT, EV_REL)?;
-        for range in KEY_CODES {
-            for key in range {
-                set_bit(&fd, UI_SET_KEYBIT, key)?;
-            }
+        // System keys are not advertised, so no kernel or desktop handler expects them.
+        for key in KEY_CODES.filter(|key| !SYSTEM_KEYS.contains(key)) {
+            set_bit(&fd, UI_SET_KEYBIT, key)?;
         }
         for button in BUTTON_CODES {
             set_bit(&fd, UI_SET_KEYBIT, button)?;

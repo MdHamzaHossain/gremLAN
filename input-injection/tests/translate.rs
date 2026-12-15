@@ -315,3 +315,107 @@ fn a_key_held_before_sysrq_is_still_released_normally() {
         vec![raw(EV_KEY, KEY_B, 0), sync()]
     );
 }
+
+#[test]
+fn releasing_sysrq_while_alt_is_still_held_keeps_command_keys_blocked() {
+    // The kernel stays in SysRq mode until Alt is released, not SysRq (drivers/tty/sysrq.c),
+    // and its docs describe exactly this order. Found by Puku (reviews/puku-threat-model.md F1).
+    let mut translator = Translator::new();
+    translator.translate(key(KEY_SYSRQ, State::Pressed));
+    translator.translate(key(KEY_LEFTALT, State::Pressed));
+    translator.translate(key(KEY_SYSRQ, State::Released));
+    assert!(translator.translate(key(KEY_B, State::Pressed)).is_empty());
+}
+
+#[test]
+fn alt_then_sysrq_then_releasing_sysrq_keeps_command_keys_blocked() {
+    let mut translator = Translator::new();
+    translator.translate(key(KEY_LEFTALT, State::Pressed));
+    translator.translate(key(KEY_SYSRQ, State::Pressed));
+    translator.translate(key(KEY_SYSRQ, State::Released));
+    assert!(translator.translate(key(KEY_B, State::Pressed)).is_empty());
+}
+
+#[test]
+fn command_keys_work_again_once_alt_and_sysrq_are_both_released() {
+    let mut translator = Translator::new();
+    translator.translate(key(KEY_LEFTALT, State::Pressed));
+    translator.translate(key(KEY_SYSRQ, State::Pressed));
+    translator.translate(key(KEY_SYSRQ, State::Released));
+    translator.translate(key(KEY_LEFTALT, State::Released));
+    assert_eq!(
+        translator.translate(key(KEY_B, State::Pressed)),
+        vec![raw(EV_KEY, KEY_B, 1), sync()]
+    );
+}
+
+#[test]
+fn release_all_also_disarms_sysrq() {
+    let mut translator = Translator::new();
+    translator.translate(key(KEY_LEFTALT, State::Pressed));
+    translator.translate(key(KEY_SYSRQ, State::Pressed));
+    translator.translate(Event::ReleaseAll);
+    assert!(!translator.translate(key(KEY_B, State::Pressed)).is_empty());
+}
+
+// ---------------- events built in code, not decoded, are checked too
+
+#[test]
+fn an_unvalidated_scroll_value_is_ignored_instead_of_overflowing() {
+    // Found by Puku (reviews/puku-injection.md F6): debug builds panicked on the second call.
+    let mut translator = Translator::new();
+    let huge = Event::Scroll {
+        axis: Axis::Vertical,
+        value: i32::MAX,
+    };
+    assert!(translator.translate(huge).is_empty());
+    assert!(translator.translate(huge).is_empty());
+}
+
+#[test]
+fn an_unvalidated_motion_value_is_ignored_instead_of_jumping() {
+    // Found by Puku (reviews/puku-injection.md F8): wrote REL_X 2147483647.
+    let mut translator = Translator::new();
+    assert!(translator
+        .translate(Event::Motion { dx: 1e300, dy: 0.0 })
+        .is_empty());
+    assert!(translator
+        .translate(Event::Motion {
+            dx: f64::NAN,
+            dy: 0.0
+        })
+        .is_empty());
+}
+
+#[test]
+fn an_unvalidated_key_code_is_ignored() {
+    let mut translator = Translator::new();
+    assert!(translator.translate(key(0x2c0, State::Pressed)).is_empty());
+}
+
+// ---------------- system keys (act outside the desktop, or cut the connection)
+
+#[test]
+fn power_sleep_suspend_and_radio_keys_are_never_injected() {
+    // On Fedora, GNOME suspends on KEY_POWER from our device, even on the lock screen.
+    let mut translator = Translator::new();
+    for code in input_injection::translate::SYSTEM_KEYS {
+        assert!(
+            translator.translate(key(code, State::Pressed)).is_empty(),
+            "system key {code} was injected"
+        );
+        assert!(translator.translate(key(code, State::Released)).is_empty());
+    }
+    assert_eq!(translator.held().count(), 0);
+}
+
+#[test]
+fn ordinary_keys_next_to_the_system_keys_still_work() {
+    let mut translator = Translator::new();
+    for code in [115u16, 117, 141, 143, 204, 206, 236, 248] {
+        assert!(
+            !translator.translate(key(code, State::Pressed)).is_empty(),
+            "key {code} was blocked"
+        );
+    }
+}
