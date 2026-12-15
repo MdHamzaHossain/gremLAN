@@ -365,3 +365,98 @@ fn upload_destination_works_like_cp() {
     go(format!(r#"upload "{folder}" docs"#)).unwrap();
     assert_eq!(place.read("shared/docs/proj/readme.md"), "hi");
 }
+
+/// Hamza, 2026-12-16: names and paths at the limits (a 255-byte name, a 1024-byte path) work on
+/// both systems, including a Windows path past the old 260-character limit; one byte or one
+/// folder more is refused before anything is sent.
+#[test]
+fn the_longest_allowed_names_and_paths_work_and_longer_are_refused() {
+    let place = Place::new("long");
+    let name = "ব".repeat(85); // 255 bytes
+    let dirs: Vec<String> = (0..3).map(|i| format!("{i}{}", "d".repeat(254))).collect();
+    let folder = dirs.join("/"); // 765 bytes of names
+    let remote = format!("{folder}/{name}"); // 1020 bytes of names
+    place.write("local/f.txt", "long");
+    let file = place.at("local/f.txt").display().to_string();
+    let mut asker = connect(&place, MODIFY);
+
+    run(&mut asker, &format!("mkdir {folder}"), Path::new("."))
+        .0
+        .unwrap();
+    let (result, _) = run(
+        &mut asker,
+        &format!(r#"upload "{file}" {remote}"#),
+        Path::new("."),
+    );
+    result.unwrap();
+    let stored = place.at("shared").join(&remote);
+    assert!(stored.display().to_string().chars().count() > 260);
+    assert_eq!(fs::read_to_string(&stored).unwrap(), "long");
+    let (result, said) = run(&mut asker, &format!("ls {folder}"), Path::new("."));
+    result.unwrap();
+    assert!(said.iter().any(|l| l.ends_with(&name)), "{said:?}");
+    let downloads = place.at("downloads");
+    run(&mut asker, &format!("download {remote}"), &downloads)
+        .0
+        .unwrap();
+    assert_eq!(fs::read_to_string(downloads.join(&name)).unwrap(), "long");
+
+    for line in [
+        format!(r#"upload "{file}" {remote}xxxxx"#), // 1025 bytes
+        format!("mkdir {}", "x".repeat(256)),
+        format!("mkdir {}", vec!["a"; 33].join("/")),
+    ] {
+        assert!(
+            matches!(folder_commands::parse(&line), Some(Err(_))),
+            "{line:.60} should be refused"
+        );
+    }
+}
+
+/// Hamza, 2026-12-16: in a folder sent or fetched whole, an entry whose path there would be too
+/// long is skipped with a message; the rest still go.
+#[test]
+fn entries_too_long_for_a_path_are_skipped_not_fatal() {
+    let place = Place::new("long-tree");
+    let dirs: Vec<String> = (0..3).map(|i| format!("{i}{}", "d".repeat(254))).collect();
+    let deep = format!("{}/{}", dirs.join("/"), "p".repeat(242)); // 1007 bytes of names
+    place.write("local/proj/a.txt", "short");
+    place.write("local/proj/a-much-longer-name.txt", "too long there");
+    let folder = place.at("local/proj").display().to_string();
+    let mut asker = connect(&place, MODIFY);
+
+    // "proj" goes inside `deep`: deep/proj/a.txt is 1019 bytes, the other one is past 1024
+    run(&mut asker, &format!("mkdir {deep}"), Path::new("."))
+        .0
+        .unwrap();
+    let (result, said) = run(
+        &mut asker,
+        &format!(r#"upload "{folder}" {deep}"#),
+        Path::new("."),
+    );
+    result.unwrap();
+    assert_eq!(place.read(&format!("shared/{deep}/proj/a.txt")), "short");
+    assert!(
+        said.iter()
+            .any(|l| l.contains("a-much-longer-name.txt") && l.contains("skipped")),
+        "{said:?}"
+    );
+
+    place.write(
+        &format!("shared/{deep}/proj/b-much-longer-name.txt"),
+        "only on the host",
+    );
+    let downloads = place.at("downloads");
+    let (result, said) = run(&mut asker, &format!("download {deep}/proj"), &downloads);
+    result.unwrap();
+    assert_eq!(
+        fs::read_to_string(downloads.join("proj/a.txt")).unwrap(),
+        "short"
+    );
+    assert!(!downloads.join("proj/b-much-longer-name.txt").exists());
+    assert!(
+        said.iter()
+            .any(|l| l.contains("b-much-longer-name.txt") && l.contains("skipped")),
+        "{said:?}"
+    );
+}

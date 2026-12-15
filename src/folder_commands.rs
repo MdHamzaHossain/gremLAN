@@ -251,7 +251,14 @@ fn download_tree<R: Read, W: Write>(
     }
     let mut count = 0;
     for entry in entries {
-        let child = join(remote, &entry.name)?;
+        // a name that fits there can still make a path too long or deep to ask for
+        let Ok(child) = join(remote, &entry.name) else {
+            say(format!(
+                "skipped {remote}/{} (its path is too long or too deep to ask for)",
+                entry.name
+            ));
+            continue;
+        };
         match entry.kind {
             EntryKind::File => {
                 asker.download(&child, here)?;
@@ -361,7 +368,14 @@ fn upload_any<R: Read, W: Write>(
             ));
             continue;
         };
-        count += upload_any(asker, &child, &join(&target, name)?, replace, say)?;
+        let Ok(child_target) = join(&target, name) else {
+            say(format!(
+                "skipped {} (its path there would be too long or too deep)",
+                child.display()
+            ));
+            continue;
+        };
+        count += upload_any(asker, &child, &child_target, replace, say)?;
     }
     Ok(count)
 }

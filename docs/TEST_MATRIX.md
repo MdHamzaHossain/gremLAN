@@ -40,11 +40,13 @@ their results up to that date; its "not yet tried" cells won't be run. v1 is tes
 | Shared folder: nested `mkdir nestTest/test/nest` (`4c67bfb`) | tested 2026-12-16 | tested 2026-12-16 (log: each folder made) | |
 | Shared folder: `upload <file> <new path>` like cp, then `--replace` there (D-48) | tested 2026-12-16 | tested 2026-12-16 (log: uploaded nestTest/test/nest/hehe.txt version 1, replaced version 2) | failed before D-48 (the path was taken as a folder only) |
 | Shared folder: delete | tested 2026-12-16 | tested 2026-12-16 (log: deleted nestTest/test/nest/hehe.txt) | |
-| Shared folder: laptop uses the PC's folder (from `gremlan receive`) | not yet tried | not yet tried | |
+| Shared folder: laptop uses the PC's folder (from `gremlan receive`) | not yet tried | not yet tried | the PC gave the laptop no folder access at pairing; re-pair with `read` to try |
 | Shared folder: read-only device refused a change | not yet tried | not yet tried | |
-| Shared folder: Bangla and emoji names both ways; a folder uploaded and downloaded whole | not yet tried | not yet tried | |
-| Shared folder: `cancel` mid-transfer leaves nothing | not yet tried | not yet tried | |
-| Shared folder speed over the LAN | not yet tried | not yet tried | loopback: 59 MB/s up, 83 MB/s down |
+| Shared folder: device with no folder access refused everything (ls, download, upload, mkdir, delete) | tested 2026-12-16 (PC refused; Claude's self-test program, laptop side over an SSH tunnel) | tested 2026-12-16 (asked) | the PC's pairing gives the laptop no folder access |
+| Shared folder: Bangla and emoji names; a folder uploaded and downloaded whole | tested 2026-12-16 PC -> laptop (self-test program against Hamza's running `receive`: 4 files, byte-identical round trip) | tested 2026-12-16 (serving) | laptop -> PC waits for folder access |
+| Shared folder: longest names and paths (255-byte Bangla name, deep path); one byte more refused before sending | tested 2026-12-16 PC -> laptop (round trip intact; 256 bytes and a 1039-byte path refused on the PC) | tested 2026-12-16 (stored on ext4) | automated: a Windows path over 260 characters works |
+| Shared folder: `cancel` mid-transfer leaves nothing | tested 2026-12-16 PC -> laptop: cancelled `upload --replace` left the old file (same hash, no version 2), cancelled download left no file | tested 2026-12-16: no `.gremlan-` temp files | |
+| Shared folder speed over the LAN | tested 2026-12-16: 200 MB up 17.8 s, down 17.2 s (about 11 MB/s) | tested 2026-12-16 | loopback: 59 MB/s up, 83 MB/s down; the LAN link sets the pace |
 | Manual connect by IP | not yet tried | not yet tried | |
 
 Conditions still to cover: Wi-Fi client isolation, blocked multicast, elevated windows and lock

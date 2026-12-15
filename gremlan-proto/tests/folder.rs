@@ -234,3 +234,32 @@ fn every_short_byte_string_decodes_or_is_refused_without_panicking() {
         }
     }
 }
+
+/// Hamza, 2026-12-16: a hand-made message with a path too deep or too long is refused when the
+/// host decodes it, whatever the sender's own checks did.
+#[test]
+fn a_hand_made_path_too_deep_or_too_long_is_refused_when_decoded() {
+    let kind = FolderMessage::Download { path: path(&["a"]) }
+        .encode()
+        .unwrap()[0];
+    let message = |names: &[String]| {
+        let mut bytes = vec![kind, names.len() as u8];
+        for name in names {
+            bytes.push(name.len() as u8);
+            bytes.extend_from_slice(name.as_bytes());
+        }
+        bytes
+    };
+    let at_limit = vec!["x".repeat(255); 4]; // 1020 bytes
+    assert!(FolderMessage::decode(&message(&at_limit)).is_ok());
+    let too_long = vec![
+        "x".repeat(255),
+        "x".repeat(255),
+        "x".repeat(255),
+        "x".repeat(255),
+        "xxxxx".into(),
+    ];
+    assert!(FolderMessage::decode(&message(&too_long)).is_err());
+    let too_deep = vec!["a".to_string(); MAX_PATH_DEPTH + 1];
+    assert!(FolderMessage::decode(&message(&too_deep)).is_err());
+}
