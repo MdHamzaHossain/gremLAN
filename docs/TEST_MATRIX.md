@@ -39,7 +39,7 @@ their results up to that date; its "not yet tried" cells won't be run. v1 is tes
 | Shared folder: `upload --replace` | tested 2026-12-16 | tested 2026-12-16 (log: replaced, version 2) | |
 | Shared folder: nested `mkdir nestTest/test/nest` (`4c67bfb`) | tested 2026-12-16 | tested 2026-12-16 (log: each folder made) | |
 | Shared folder: `upload <file> <new path>` like cp, then `--replace` there (D-48) | tested 2026-12-16 | tested 2026-12-16 (log: uploaded nestTest/test/nest/hehe.txt version 1, replaced version 2) | failed before D-48 (the path was taken as a folder only) |
-| Shared folder: delete | not yet tried | not yet tried | |
+| Shared folder: delete | tested 2026-12-16 | tested 2026-12-16 (log: deleted nestTest/test/nest/hehe.txt) | |
 | Shared folder: laptop uses the PC's folder (from `gremlan receive`) | not yet tried | not yet tried | |
 | Shared folder: read-only device refused a change | not yet tried | not yet tried | |
 | Shared folder: Bangla and emoji names both ways; a folder uploaded and downloaded whole | not yet tried | not yet tried | |
