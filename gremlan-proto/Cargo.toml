@@ -1,0 +1,6 @@
+[package]
+name = "gremlan-proto"
+description = "wire messages between gremLAN machines"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"

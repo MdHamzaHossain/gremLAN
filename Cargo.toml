@@ -1,0 +1,16 @@
+[workspace]
+members = [
+    "input-capture",
+    "input-injection",
+    "gremlan-proto",
+    "gremlan-trust",
+    "gremlan-clipboard",
+    "gremlan-files",
+]
+
+[package]
+name = "gremlan"
+description = "makes several machines act like one workspace: shared mouse and keyboard, clipboard and files"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
