@@ -13,7 +13,7 @@ use std::time::Duration;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
 
-use gremlan_trust::{Channel, ChannelError, DeviceKey, PublicKey};
+use gremlan_trust::{Channel, ChannelError, DeviceKey, PublicKey, SplitStream};
 
 pub struct PipeEnd {
     incoming: Receiver<Vec<u8>>,
@@ -177,4 +177,41 @@ pub fn bytes_written_by(log: &Arc<Mutex<Vec<u8>>>, f: impl FnOnce()) -> Vec<u8> 
     let start = log.lock().unwrap().len();
     f();
     log.lock().unwrap()[start..].to_vec()
+}
+
+/// The two ends of a split `PipeEnd`.
+pub struct PipeReader(PipeEnd);
+pub struct PipeWriter {
+    outgoing: Sender<Vec<u8>>,
+    written: Arc<Mutex<Vec<u8>>>,
+}
+
+impl Read for PipeReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl Write for PipeWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.written.lock().unwrap().extend_from_slice(buf);
+        let _ = self.outgoing.send(buf.to_vec());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl SplitStream for PipeEnd {
+    type Reader = PipeReader;
+    type Writer = PipeWriter;
+    fn split(self) -> io::Result<(PipeReader, PipeWriter)> {
+        let writer = PipeWriter {
+            outgoing: self.outgoing.clone(),
+            written: self.written.clone(),
+        };
+        Ok((PipeReader(self), writer))
+    }
 }

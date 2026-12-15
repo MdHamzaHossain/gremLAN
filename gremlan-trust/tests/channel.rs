@@ -303,3 +303,58 @@ fn a_fingerprint_is_the_whole_key_in_groups_of_four_hex_digits() {
     assert_eq!(groups.len(), 16);
     assert!(groups.iter().all(|g| g.len() == 4));
 }
+
+// ---------------- split into a reading and a writing half
+
+#[test]
+fn split_halves_continue_the_same_session_in_both_directions() {
+    let mut pair = paired();
+    pair.a.send(b"before split").unwrap();
+    assert_eq!(pair.b.receive().unwrap(), b"before split");
+    pair.b.send(b"reply before split").unwrap();
+
+    let (mut a_reader, mut a_writer) = pair.a.split().unwrap();
+    assert_eq!(a_reader.receive().unwrap(), b"reply before split");
+    a_writer.send(b"after split").unwrap();
+    assert_eq!(pair.b.receive().unwrap(), b"after split");
+    pair.b.send(b"reply after split").unwrap();
+    assert_eq!(a_reader.receive().unwrap(), b"reply after split");
+}
+
+#[test]
+fn a_replay_into_a_split_reader_is_rejected_and_ends_both_halves() {
+    let mut pair = paired();
+    let frame = pair.send_from_a(b"one");
+    let (mut b_reader, mut b_writer) = pair.b.split().unwrap();
+    assert_eq!(b_reader.receive().unwrap(), b"one");
+    b_writer.send(b"ok").unwrap();
+    pair.wire.into_b.send(frame).unwrap();
+    assert!(matches!(b_reader.receive(), Err(ChannelError::Crypto(_))));
+    assert!(b_writer.send(b"more").is_err());
+}
+
+#[test]
+fn split_halves_work_on_two_threads_over_tcp() {
+    let a_key = DeviceKey::generate().unwrap();
+    let b_key = DeviceKey::generate().unwrap();
+    let (a_public, b_public) = (a_key.public(), b_key.public());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let laptop = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut channel = Channel::accept(stream, &b_key, |peer| *peer == a_public).unwrap();
+        for i in 0..100u8 {
+            assert_eq!(channel.receive().unwrap(), [i]);
+        }
+        channel.send(b"grant ended").unwrap();
+    });
+    let stream = TcpStream::connect(address).unwrap();
+    let channel = Channel::connect(stream, &a_key, |peer| *peer == b_public).unwrap();
+    let (mut reader, mut writer) = channel.split().unwrap();
+    let listening = thread::spawn(move || reader.receive().unwrap());
+    for i in 0..100u8 {
+        writer.send(&[i]).unwrap();
+    }
+    assert_eq!(listening.join().unwrap(), b"grant ended");
+    laptop.join().unwrap();
+}

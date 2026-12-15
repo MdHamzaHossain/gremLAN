@@ -12,7 +12,7 @@ pub mod gate;
 pub mod identity;
 pub mod store;
 
-pub use channel::Channel;
+pub use channel::{Channel, ChannelReader, ChannelWriter, SplitStream};
 pub use error::{ChannelError, FileError, StoreError};
 pub use gate::{Decision, InputGate, Refusal, SessionId};
 pub use identity::{DeviceKey, PublicKey};

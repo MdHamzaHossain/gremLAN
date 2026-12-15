@@ -10,11 +10,15 @@
 //! - Frames are bounded (`MAX_FRAME_LEN`) and checked before any payload is read.
 //! - The protocol version is bound into the handshake (`PROLOGUE`): different versions fail the
 //!   handshake instead of misreading each other.
-//! - Any error ends the channel: after one failure, nothing more is sent or read.
+//! - Any error ends the channel: after one failure, nothing more is sent or read, in either
+//!   direction, also after `split`.
 //!
 //! Handshake (Noise XX): `-> e`, `<- e, ee, s, es`, `-> s, se`. Each message is one frame.
 
 use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use crate::error::ChannelError;
 use crate::identity::{DeviceKey, PublicKey};
@@ -37,11 +41,19 @@ const TAG_LEN: usize = 16;
 /// An established channel to one authenticated peer.
 pub struct Channel<S> {
     stream: S,
-    transport: snow::TransportState,
     peer: PublicKey,
     handshake_hash: Vec<u8>,
-    /// set after any error; the channel is dead from then on
-    failed: bool,
+    sending: Direction,
+    receiving: Direction,
+}
+
+/// One direction of a channel: the shared cipher state, this direction's message counter (the
+/// Noise nonce), and the failure flag both directions share. Messages must arrive in exactly
+/// the order they were sent, so a counter is all the replay protection a stream needs.
+struct Direction {
+    transport: Arc<snow::StatelessTransportState>,
+    nonce: u64,
+    failed: Arc<AtomicBool>,
 }
 
 impl<S: Read + Write> Channel<S> {
@@ -100,12 +112,14 @@ impl<S: Read + Write> Channel<S> {
         peer: PublicKey,
     ) -> Result<Self, ChannelError> {
         let handshake_hash = handshake.get_handshake_hash().to_vec();
+        let transport = Arc::new(handshake.into_stateless_transport_mode()?);
+        let failed = Arc::new(AtomicBool::new(false));
         Ok(Self {
             stream,
-            transport: handshake.into_transport_mode()?,
             peer,
             handshake_hash,
-            failed: false,
+            sending: Direction::new(&transport, &failed),
+            receiving: Direction::new(&transport, &failed),
         })
     }
 
@@ -127,6 +141,102 @@ impl<S: Read + Write> Channel<S> {
 
     /// Encrypt and send one message.
     pub fn send(&mut self, payload: &[u8]) -> Result<(), ChannelError> {
+        self.sending.send(&mut self.stream, payload)
+    }
+
+    /// Read and decrypt one message. Any error (closed, bad frame, failed decryption) ends the
+    /// channel.
+    pub fn receive(&mut self) -> Result<Vec<u8>, ChannelError> {
+        self.receiving.receive(&mut self.stream)
+    }
+}
+
+impl<S: SplitStream> Channel<S> {
+    /// Split into a half that reads and a half that writes, for use on two threads (the PC sends
+    /// input while listening for the laptop ending the grant). A failure in either half ends
+    /// both.
+    pub fn split(self) -> Result<Halves<S>, ChannelError> {
+        let (reader, writer) = self.stream.split()?;
+        Ok((
+            ChannelReader {
+                stream: reader,
+                peer: self.peer,
+                receiving: self.receiving,
+            },
+            ChannelWriter {
+                stream: writer,
+                peer: self.peer,
+                sending: self.sending,
+            },
+        ))
+    }
+}
+
+/// What `Channel::split` returns.
+pub type Halves<S> = (
+    ChannelReader<<S as SplitStream>::Reader>,
+    ChannelWriter<<S as SplitStream>::Writer>,
+);
+
+/// A byte stream that can be split into a reading and a writing end.
+pub trait SplitStream {
+    type Reader: Read;
+    type Writer: Write;
+    fn split(self) -> std::io::Result<(Self::Reader, Self::Writer)>;
+}
+
+impl SplitStream for TcpStream {
+    type Reader = TcpStream;
+    type Writer = TcpStream;
+    fn split(self) -> std::io::Result<(TcpStream, TcpStream)> {
+        Ok((self.try_clone()?, self))
+    }
+}
+
+/// The reading half of a split channel.
+pub struct ChannelReader<R> {
+    stream: R,
+    peer: PublicKey,
+    receiving: Direction,
+}
+
+impl<R: Read> ChannelReader<R> {
+    pub fn peer(&self) -> &PublicKey {
+        &self.peer
+    }
+
+    pub fn receive(&mut self) -> Result<Vec<u8>, ChannelError> {
+        self.receiving.receive(&mut self.stream)
+    }
+}
+
+/// The writing half of a split channel.
+pub struct ChannelWriter<W> {
+    stream: W,
+    peer: PublicKey,
+    sending: Direction,
+}
+
+impl<W: Write> ChannelWriter<W> {
+    pub fn peer(&self) -> &PublicKey {
+        &self.peer
+    }
+
+    pub fn send(&mut self, payload: &[u8]) -> Result<(), ChannelError> {
+        self.sending.send(&mut self.stream, payload)
+    }
+}
+
+impl Direction {
+    fn new(transport: &Arc<snow::StatelessTransportState>, failed: &Arc<AtomicBool>) -> Self {
+        Self {
+            transport: Arc::clone(transport),
+            nonce: 0,
+            failed: Arc::clone(failed),
+        }
+    }
+
+    fn send(&mut self, stream: &mut impl Write, payload: &[u8]) -> Result<(), ChannelError> {
         self.check_alive()?;
         if payload.len() > MAX_PAYLOAD_LEN {
             // A local mistake, not the peer's: the channel stays usable.
@@ -135,37 +245,49 @@ impl<S: Read + Write> Channel<S> {
         let mut buffer = vec![0u8; payload.len() + TAG_LEN];
         let result = self
             .transport
-            .write_message(payload, &mut buffer)
+            .write_message(self.nonce, payload, &mut buffer)
             .map_err(ChannelError::from)
-            .and_then(|length| write_frame(&mut self.stream, &buffer[..length]));
-        self.fail_on_error(result)
+            .and_then(|length| write_frame(stream, &buffer[..length]));
+        self.advance(result)
     }
 
-    /// Read and decrypt one message. Any error (closed, bad frame, failed decryption) ends the
-    /// channel.
-    pub fn receive(&mut self) -> Result<Vec<u8>, ChannelError> {
+    fn receive(&mut self, stream: &mut impl Read) -> Result<Vec<u8>, ChannelError> {
         self.check_alive()?;
-        let result = read_frame(&mut self.stream).and_then(|frame| {
+        let result = read_frame(stream).and_then(|frame| {
             let mut payload = vec![0u8; frame.len()];
-            let length = self.transport.read_message(&frame, &mut payload)?;
+            let length = self
+                .transport
+                .read_message(self.nonce, &frame, &mut payload)?;
             payload.truncate(length);
             Ok(payload)
         });
-        self.fail_on_error(result)
+        self.advance(result)
     }
 
     fn check_alive(&self) -> Result<(), ChannelError> {
-        if self.failed {
+        if self.failed.load(Ordering::SeqCst) {
             return Err(ChannelError::Io("channel already failed".into()));
+        }
+        // Never reached in practice (2^64 messages), but a reused nonce would break the cipher.
+        if self.nonce == u64::MAX {
+            self.failed.store(true, Ordering::SeqCst);
+            return Err(ChannelError::Crypto("message counter exhausted".into()));
         }
         Ok(())
     }
 
-    fn fail_on_error<T>(&mut self, result: Result<T, ChannelError>) -> Result<T, ChannelError> {
-        if result.is_err() {
-            self.failed = true;
+    /// Count the message on success; on any error, end the channel in both directions.
+    fn advance<T>(&mut self, result: Result<T, ChannelError>) -> Result<T, ChannelError> {
+        match result {
+            Ok(value) => {
+                self.nonce += 1;
+                Ok(value)
+            }
+            Err(error) => {
+                self.failed.store(true, Ordering::SeqCst);
+                Err(error)
+            }
         }
-        result
     }
 }
 
