@@ -12,6 +12,7 @@ Acer = Ubuntu, GNOME on Wayland (192.168.1.14). Desktop details came from Hamza;
 | uinput device created and classified (`inject_demo`) | tested 2026-12-15: ID_INPUT_MOUSE + KEYBOARD, removed on exit | tested 2026-12-15: same | before the fix both showed a `js0` joystick handler |
 | uinput cursor visibly moves (`inject_demo`) | tested 2026-12-15: square traced, seen by Hamza | not yet confirmed by a person | run over SSH; needs someone watching the screen |
 | Windows capture alone (`capture_print` example) | — | — | PC only: not yet tried by a person (hooks install and remove cleanly, 2026-12-15, run by Claude) |
+| Lock state read through logind `LockedHint` (zbus probe, static musl, over SSH) | tested 2026-12-15: false unlocked, true while locked | tested 2026-12-15: false unlocked; locked not yet tried | Reads the user's display session, so it works from SSH too |
 | PC lock screen / UAC not captured (cross, Win+L, type; `capture_print` must print nothing) | — | — | PC only: not yet tried |
 | Input: mouse movement | not yet tried | not yet tried | |
 | Input: keyboard, letters and modifiers | not yet tried | not yet tried | |
