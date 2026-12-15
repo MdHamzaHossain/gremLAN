@@ -36,6 +36,14 @@ Idea only, from its documentation, not its code.
 - A copy carrying `Clipboard Viewer Ignore`, `ExcludeClipboardContentFromMonitorProcessing` or
   `CanIncludeInClipboardHistory` = 0 is a password manager's secret: leave it alone. We never send
   such a copy to another machine (`gremlan-clipboard/src/windows.rs`).
+- On Linux, `x-kde-passwordManagerHint` = `secret` marks the same thing (KeePassXC, KDE Wallet).
+  We treat the mark's presence as secret and never read such a copy
+  (`gremlan-clipboard/src/offer.rs`).
+
+## XDG Desktop Portal (specification) - https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Clipboard.html
+- The Clipboard portal, attached to a Remote Desktop session, is how a program reaches the
+  clipboard on GNOME's Wayland. We call its published interface; the session with no devices is
+  our own finding, tested on GNOME 50.6 (`gremlan-clipboard/src/portal.rs`).
 
 ## Microsoft documentation
 - "Cloud Clipboard and Clipboard History Formats" -
