@@ -133,7 +133,10 @@ Diagrams: [overview](docs/diagrams/overview.md), [pairing](docs/diagrams/pairing
 
 ## Known limitations
 
-- Not released: no installer or signed build yet; build it with `cargo build --release`.
+- Not released yet. Builds will be unsigned, so Windows SmartScreen warns on first run ("More
+  info", then "Run anyway"); each release comes with `SHA256SUMS` to check the download
+  (`sha256sum -c SHA256SUMS`). Or build it yourself: `cargo build --release`
+  (`scripts/release.sh` builds both and writes the checksums).
 - The shared folder keeps no old copies: replacing or deleting is final (the log records it).
 - If `gremlan control` exits mid-transfer (kill switch, grant ended), a hidden `.gremlan-…`
   temporary file can stay behind; it is never listed and can be deleted.
