@@ -171,6 +171,9 @@ fn setup(capabilities: Capabilities, answer: Option<Duration>) -> (Laptop, Pc) {
     (start_laptop(laptop_key, store, answer), pc)
 }
 
+/// The pause after a "no" in these tests (D-53), so tests that are refused can be quick.
+const TEST_REFUSAL_PAUSE: Duration = Duration::from_millis(400);
+
 fn start_laptop(key: DeviceKey, store: TrustStore, answer: Option<Duration>) -> Laptop {
     start_laptop_with_edge(key, store, answer, Vec::new())
 }
@@ -214,6 +217,7 @@ fn start_laptop_with(
             Box::new(shown.clone()),
         )
         .with_receive_timeout(Duration::from_millis(500))
+        .with_refusal_pause(TEST_REFUSAL_PAUSE)
         .with_edge_keys(edge_keys)
         .with_clipboard(
             Box::new(clipboard.clone()),
@@ -1015,4 +1019,27 @@ fn in_auto_mode_crossing_back_sends_only_a_new_copy() {
 
     send(&mut granted, Message::Control(Control::ClipboardRequest));
     assert_eq!(next_clipboard(&mut granted), Ok("from the PC".into()));
+}
+
+/// D-53 (Hamza, 2026-12-16): after the user says no, the same device's requests are refused
+/// without asking for a while, so it can't keep the prompt up (and swallow typed commands).
+/// The tests' pause is short (`start_laptop_with`); the real one is `REFUSAL_PAUSE`.
+#[test]
+fn after_a_no_the_device_is_not_asked_again_for_a_while() {
+    let (laptop, pc) = setup(input_only(), None);
+    assert!(connect(&laptop, &pc).is_err());
+    assert!(connect(&laptop, &pc).is_err());
+    assert_eq!(
+        laptop.asked.load(Ordering::SeqCst),
+        1,
+        "asked again during the pause"
+    );
+    std::thread::sleep(TEST_REFUSAL_PAUSE + Duration::from_millis(100));
+    assert!(connect(&laptop, &pc).is_err());
+    assert_eq!(
+        laptop.asked.load(Ordering::SeqCst),
+        2,
+        "never asked after the pause"
+    );
+    assert_eq!(gremlan::receiver::REFUSAL_PAUSE, Duration::from_secs(60));
 }

@@ -129,6 +129,10 @@ impl<R: Read, W: Write> Asker<R, W> {
         }
         file.sync_all().map_err(|e| broken(&e.to_string()))?;
         drop(file);
+        // Marked before it has its name, so it never appears unmarked (the mark is part of the
+        // file, so the hard link or rename keeps it).
+        #[cfg(windows)]
+        mark_from_another_computer(partial.0.as_ref().expect("not kept yet"));
         partial.keep_as(folder, &name)
     }
 
@@ -240,6 +244,17 @@ impl Partial {
         }
         Err(broken(&format!("too many copies of {name} here already")))
     }
+}
+
+/// D-53: mark a downloaded file the way a browser does (the `Zone.Identifier` stream, zone 3:
+/// "Internet"), so Windows warns before running it and Office opens it in Protected View. A disk
+/// without streams (FAT, exFAT) can't hold the mark; the file is kept unmarked, as Windows itself
+/// does there.
+#[cfg(windows)]
+fn mark_from_another_computer(file: &Path) {
+    let mut stream = file.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    let _ = fs::write(&stream, "[ZoneTransfer]\r\nZoneId=3\r\n");
 }
 
 impl Drop for Partial {

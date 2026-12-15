@@ -63,6 +63,10 @@ pub const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long this machine waits for each answer when it uses another machine's folder.
 pub const FOLDER_ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// After the user refuses a device control, its requests are refused without asking for this
+/// long, so it can't keep the prompt up (D-53, review 2026-12-16 Puku files-4 F-02).
+pub const REFUSAL_PAUSE: Duration = Duration::from_secs(60);
+
 /// Folder connections one device may have served at once (each is a thread); one more is
 /// closed at once (review 2026-12-16, Puku files-2 F3).
 pub const MAX_FOLDER_CONNECTIONS: usize = 4;
@@ -115,6 +119,9 @@ pub struct Receiver {
     in_use: Mutex<Option<TcpStream>>,
     /// how many folder connections each device has being served (`MAX_FOLDER_CONNECTIONS`)
     folder_served: Mutex<HashMap<PublicKey, usize>>,
+    /// when the user last refused each device control (`REFUSAL_PAUSE`)
+    refused: Mutex<HashMap<PublicKey, Instant>>,
+    refusal_pause: Duration,
 }
 
 /// A folder another machine offered: ask it things with `Receiver::ask_folder`.
@@ -194,7 +201,15 @@ impl Receiver {
             offered: Mutex::new(Vec::new()),
             in_use: Mutex::new(None),
             folder_served: Mutex::new(HashMap::new()),
+            refused: Mutex::new(HashMap::new()),
+            refusal_pause: REFUSAL_PAUSE,
         }
+    }
+
+    /// How long a device isn't asked again after a refusal (`REFUSAL_PAUSE` unless set).
+    pub fn with_refusal_pause(mut self, pause: Duration) -> Self {
+        self.refusal_pause = pause;
+        self
     }
 
     /// Share this machine's folder (D-44). Without this, folder requests are answered
@@ -655,9 +670,18 @@ impl Receiver {
             .device(&peer)
             .map(|device| device.name.clone())
             .unwrap_or_default();
-        let answer = if self.store.allows(&peer, Capability::Input) {
+        let paused = {
+            let mut refused = lock_any(&self.refused);
+            refused.retain(|_, at| at.elapsed() < self.refusal_pause);
+            refused.contains_key(&peer)
+        };
+        let answer = if self.store.allows(&peer, Capability::Input) && !paused {
             // Asked without holding the state lock: the user may take a while.
-            self.prompt.ask(&name)
+            let answer = self.prompt.ask(&name);
+            if answer.is_none() {
+                lock_any(&self.refused).insert(peer, Instant::now());
+            }
+            answer
         } else {
             None
         };

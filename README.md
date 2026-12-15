@@ -124,6 +124,8 @@ docs/              threat model, test matrix, style reference
   user for this connection (1 hour by default, 8 hours at most), which ends on disconnect.
 - **Fail closed:** if the laptop can't tell whether it is locked, it counts as locked; a silent
   connection is ended after 15 s and every held key is released.
+- **Downloads are marked like a browser's** on Windows, so Windows warns before running a
+  downloaded program. After you refuse control, that device isn't asked again for a minute.
 - **Linux injection through `uinput`**, below the display server, so it doesn't depend on
   the desktop's own APIs (tested on GNOME Wayland only so far).
 

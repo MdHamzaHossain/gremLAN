@@ -66,3 +66,8 @@ Idea only, from its documentation, not its code.
   https://trojansource.codes: Unicode direction overrides can make text display differently from
   what it is. We refuse them, and other invisible layout characters, in device names
   (`gremlan-trust/src/store.rs`).
+- "Mark of the Web" and the `Zone.Identifier` stream (Windows attachment manager) -
+  https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/6e3f7352-d11c-4d76-8c39-2516a9df36e8:
+  the stream name and `[ZoneTransfer] ZoneId=3` format that browsers write, so Windows warns
+  before running a downloaded file. We write it on every file gremLAN downloads on Windows
+  (`gremlan-files/src/asker.rs`).

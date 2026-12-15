@@ -892,3 +892,22 @@ fn cancel_stops_only_the_transfer_in_use() {
     let listed = receiver.ask_folder(|asker| asker.list(&FolderPath::root()));
     assert!(listed.is_ok(), "PC 2's offer was cut too: {listed:?}");
 }
+
+/// D-53 (Hamza, 2026-12-16): a file downloaded on Windows carries the "came from another
+/// computer" mark, like a browser download, so Windows warns before running it.
+#[cfg(windows)]
+#[test]
+fn a_download_on_windows_is_marked_as_from_another_computer() {
+    let place = Place::new("marked");
+    place.put("tool.exe", "not really a program");
+    let (laptop, pc) = setup(with(READ), place.host(), Capabilities::none());
+    let mut asker = ask(&laptop, &pc);
+    let saved = asker
+        .download(&path("tool.exe"), &place.downloads())
+        .unwrap();
+    let mark = fs::read_to_string(format!("{}:Zone.Identifier", saved.display())).unwrap();
+    assert!(
+        mark.contains("[ZoneTransfer]") && mark.contains("ZoneId=3"),
+        "{mark}"
+    );
+}

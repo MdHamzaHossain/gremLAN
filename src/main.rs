@@ -510,8 +510,13 @@ fn receive(args: &[String]) -> Result<(), String> {
                 .unwrap_or_else(|p| p.into_inner())
                 .take();
             if let Some(answer) = waiting {
-                let _ = answer.send(line);
-                continue;
+                // A folder command typed while the question is up runs, and the question keeps
+                // waiting (D-53): it doesn't count as "no".
+                if folder_commands::parse(typed.trim()).is_none() {
+                    let _ = answer.send(line);
+                    continue;
+                }
+                *terminal.answer.lock().unwrap_or_else(|p| p.into_inner()) = Some(answer);
             }
             // Folder commands keep their case: paths need it.
             match folder_commands::parse(typed.trim()) {
