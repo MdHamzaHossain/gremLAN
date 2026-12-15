@@ -72,6 +72,19 @@ breaks caught (pin check off, frame check off, channel continuing after a failur
 - Known property of XX: the answering machine (laptop) reveals its public key to anyone who
   connects. A public key is not a secret, but it lets someone on the LAN recognise the device.
 
+## Built so far (task 4, receiver gate)
+`gremlan-trust/src/gate.rs` and `store.rs`; 23 + 11 tests in `gremlan-trust/tests/gate.rs` and
+`store.rs`; seven deliberate breaks caught, one per rule.
+- T4, T5: input needs the `Input` capability (looked up on every event) **and** a grant from the
+  laptop's user for that device in that session; neither alone is enough.
+- T6: grants expire on the laptop's clock (`tick`), at most 8 hours; ending control releases
+  every held key.
+- Input only between `Enter` and `Leave`, from one session at a time; none while locked (D-21).
+- At most 10,000 events a second; key releases always pass, so a flood can't leave a key stuck.
+- Device names refuse control and invisible layout characters, so "controlled by <name>" can't be
+  faked.
+- The paired-device list is read strictly: one bad line refuses the whole file.
+
 ## Not covered (known limits)
 - **The lock screen.** A device with a valid input grant can type into the laptop's lock screen
   (password guesses), and reach anything the lock screen allows. `[QUESTION]` refuse input while
