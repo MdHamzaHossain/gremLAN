@@ -114,6 +114,8 @@ src/               pairing, the laptop receiver, the PC side, GNOME lock state (
 docs/              threat model, test matrix, style reference
 ```
 
+Diagrams: [overview](docs/diagrams/overview.md), [pairing](docs/diagrams/pairing.md), [shared folders](docs/diagrams/shared-folder.md).
+
 ## Design decisions
 
 - **Every rule is enforced on the receiving machine**, at the protocol layer, and each one has
