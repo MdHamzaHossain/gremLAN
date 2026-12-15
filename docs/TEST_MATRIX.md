@@ -15,11 +15,12 @@ Acer = Ubuntu, GNOME on Wayland (192.168.1.14). Desktop details came from Hamza;
 | Lock state read through logind `LockedHint` (zbus probe, static musl, over SSH) | tested 2026-12-15: false unlocked, true while locked | tested 2026-12-15: false unlocked; locked not yet tried | Reads the user's display session, so it works from SSH too |
 | Desktop notification from gremLAN (`desktop_probe`) | tested 2026-12-15: seen by Hamza | not yet tried | |
 | PC lock screen / UAC not captured (cross, Win+L, type; `capture_print` must print nothing) | — | — | PC only: not yet tried |
-| Input: mouse movement | not yet tried | not yet tried | |
-| Input: keyboard, letters and modifiers | not yet tried | not yet tried | |
-| Input: edge crossing and hotkey | not yet tried | not yet tried | |
+| Input: mouse movement | tested 2026-12-15: worked (Hamza) | not yet tried | first real run, `gremlan control` -> `gremlan receive` |
+| Input: keyboard, letters and modifiers | tested 2026-12-15: worked (Hamza; which keys not noted) | not yet tried | layouts not checked |
+| Input: edge crossing and hotkey | failing 2026-12-15: crossing to the laptop worked; crossing back ended the session | not yet tried | fixed in `ff4aab2` (Leave kept the grant); re-run pending. Hotkey not yet tried |
+| Input: edge needs held keys (`gremlan settings edge`), each side its own | not yet tried | not yet tried | unit and local-TCP tests only |
 | Input: expired grant stops input | not yet tried | not yet tried | |
-| Pairing and pinned keys | not yet tried | not yet tried | |
+| Pairing and pinned keys | tested 2026-12-15: same code on both screens; each saved the other's key; T490s allows the PC input, the PC allows the T490s nothing; both lists `0600`/owner-only | not yet tried | port 4250: Fedora's FedoraWorkstation zone allows TCP 1025-65535 |
 | Capability refused by receiver | not yet tried | not yet tried | |
 | Clipboard text, manual and auto | not yet tried | not yet tried | |
 | File send and folder browse | not yet tried | not yet tried | |

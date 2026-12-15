@@ -7,3 +7,4 @@ pub mod controller;
 pub mod desktop;
 pub mod pairing;
 pub mod receiver;
+pub mod settings;

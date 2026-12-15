@@ -9,7 +9,7 @@
 //! and ends the session on any message it didn't expect.
 
 use crate::error::ProtocolError;
-use crate::event::Event;
+use crate::event::{Event, KEY_CODES};
 
 /// Longest device name on the wire, in bytes of UTF-8. The paired-device list allows 64
 /// characters; 4 bytes each at most.
@@ -21,6 +21,9 @@ pub const MAX_GRANT_SECONDS: u32 = 24 * 60 * 60;
 /// Widest or tallest screen announced, in pixels. Matches `input-capture`'s `MAX_SCREEN_SIDE`.
 pub const MAX_SCREEN_SIDE: u32 = 65_536;
 
+/// Most keys in an edge rule (and in a hotkey, by the settings file's rule). Four is a big hand.
+pub const MAX_EDGE_KEYS: usize = 4;
+
 const TYPE_HELLO: u8 = 0x40;
 const TYPE_CONFIRM: u8 = 0x41;
 const TYPE_REQUEST_INPUT: u8 = 0x42;
@@ -28,6 +31,7 @@ const TYPE_GRANTED: u8 = 0x43;
 const TYPE_ENDED: u8 = 0x44;
 const TYPE_SCREEN: u8 = 0x45;
 const TYPE_KEEP_ALIVE: u8 = 0x46;
+const TYPE_EDGE_KEYS: u8 = 0x47;
 
 /// The first control type byte; everything below is an input event.
 const FIRST_CONTROL_TYPE: u8 = TYPE_HELLO;
@@ -55,6 +59,11 @@ pub enum Control {
     /// controller to receiver, when idle: "still here". A receiver that hears nothing for a while
     /// ends the session, so a dropped network can't leave a key held or control open.
     KeepAlive,
+    /// receiver to controller, after `Screen`: the keys that must all be held to cross back out
+    /// of the receiver's screen; none means crossing on touch. The receiver's own setting, so
+    /// each machine decides how its own edges behave. At most `MAX_EDGE_KEYS`, each a key code
+    /// (`KEY_CODES`), none twice.
+    EdgeKeys { keys: Vec<u16> },
 }
 
 impl Message {
@@ -82,6 +91,13 @@ impl Message {
                         out.push(TYPE_SCREEN);
                         out.extend_from_slice(&width.to_be_bytes());
                         out.extend_from_slice(&height.to_be_bytes());
+                    }
+                    Control::EdgeKeys { keys } => {
+                        out.push(TYPE_EDGE_KEYS);
+                        out.push(keys.len() as u8); // validated: at most MAX_EDGE_KEYS
+                        for key in keys {
+                            out.extend_from_slice(&key.to_be_bytes());
+                        }
                     }
                 }
                 Ok(out)
@@ -149,6 +165,28 @@ impl Message {
                     height: u32::from_be_bytes(body[4..8].try_into().expect("length checked")),
                 }
             }
+            TYPE_EDGE_KEYS => {
+                let count = usize::from(*body.first().ok_or(ProtocolError::WrongLength {
+                    event_type: message_type,
+                    expected: 2,
+                    actual: bytes.len(),
+                })?);
+                if count > MAX_EDGE_KEYS {
+                    return Err(ProtocolError::OutOfRange {
+                        field: "keys",
+                        value: count as i64,
+                    });
+                }
+                exact(2 + 2 * count)?;
+                Control::EdgeKeys {
+                    keys: body[1..]
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|pair| u16::from_be_bytes(*pair))
+                        .collect(),
+                }
+            }
             other => return Err(ProtocolError::UnknownEventType(other)),
         };
         control.validate()?;
@@ -179,6 +217,25 @@ impl Control {
                             field,
                             value: i64::from(value),
                         });
+                    }
+                }
+            }
+            Control::EdgeKeys { keys } => {
+                if keys.len() > MAX_EDGE_KEYS {
+                    return Err(ProtocolError::OutOfRange {
+                        field: "keys",
+                        value: keys.len() as i64,
+                    });
+                }
+                for (i, key) in keys.iter().enumerate() {
+                    if !KEY_CODES.contains(key) {
+                        return Err(ProtocolError::OutOfRange {
+                            field: "key",
+                            value: i64::from(*key),
+                        });
+                    }
+                    if keys[..i].contains(key) {
+                        return Err(ProtocolError::RepeatedKey(*key));
                     }
                 }
             }

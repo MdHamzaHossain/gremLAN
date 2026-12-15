@@ -128,6 +128,15 @@ fn setup(capabilities: Capabilities, answer: Option<Duration>) -> (Laptop, Pc) {
 }
 
 fn start_laptop(key: DeviceKey, store: TrustStore, answer: Option<Duration>) -> Laptop {
+    start_laptop_with_edge(key, store, answer, Vec::new())
+}
+
+fn start_laptop_with_edge(
+    key: DeviceKey,
+    store: TrustStore,
+    answer: Option<Duration>,
+    edge_keys: Vec<u16>,
+) -> Laptop {
     let recorder = Recorder::default();
     let asked = Arc::new(AtomicU32::new(0));
     let locked = Arc::new(AtomicBool::new(false));
@@ -142,7 +151,8 @@ fn start_laptop(key: DeviceKey, store: TrustStore, answer: Option<Duration>) -> 
             Box::new(Lock(Arc::clone(&locked))),
             Box::new(shown.clone()),
         )
-        .with_receive_timeout(Duration::from_millis(500)),
+        .with_receive_timeout(Duration::from_millis(500))
+        .with_edge_keys(edge_keys),
     );
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -208,6 +218,20 @@ fn a_granted_pc_that_entered_moves_and_types_on_the_laptop() {
     wait_until("indicator", || {
         laptop.shown.last() == Some(Some("PC".into()))
     });
+}
+
+/// Each machine decides how its own edges cross (D-32): the PC learns the laptop's choice.
+#[test]
+fn the_pc_learns_the_laptops_own_edge_keys() {
+    let (laptop, pc) = setup(input_only(), Some(HOUR));
+    assert!(connect(&laptop, &pc).unwrap().edge_keys.is_empty(), "auto");
+
+    let laptop_key = DeviceKey::generate().unwrap();
+    let pc = pc_pinning(&laptop_key);
+    let mut store = TrustStore::new();
+    store.pair(pc.key.public(), "PC", input_only()).unwrap();
+    let laptop = start_laptop_with_edge(laptop_key, store, Some(HOUR), vec![29, 42]);
+    assert_eq!(connect(&laptop, &pc).unwrap().edge_keys, [29, 42]);
 }
 
 // ---------------- refused before any input

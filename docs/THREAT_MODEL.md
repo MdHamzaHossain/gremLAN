@@ -84,6 +84,12 @@ breaks caught (pin check off, frame check off, channel continuing after a failur
 - Device names refuse control and invisible layout characters, so "controlled by <name>" can't be
   faked.
 - The paired-device list is read strictly: one bad line refuses the whole file.
+- `Leave` gives up control for now but keeps the grant; `Ended` is sent whenever the grant
+  itself ends, including while the PC is back on its own screen (found on the first real run,
+  2 tests in `tests/receiver.rs`).
+- The laptop tells the PC which keys its edge needs held to cross back (`Control::EdgeKeys`,
+  D-32). The PC accepts at most 4 valid key codes, none twice. A hostile laptop could only make
+  the edge return harder; the hotkey and the PC's own release never depend on it.
 
 ## Built so far (task 4, files on disk)
 `gremlan-trust/src/files.rs`; 13 tests in `gremlan-trust/tests/files.rs` (14 on Linux), run on

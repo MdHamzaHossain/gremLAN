@@ -7,8 +7,15 @@
 //! so this side **estimates** the remote cursor by adding up the deltas it sent, clamped to the
 //! remote screen size. Pointer acceleration on the receiver makes the estimate drift, so the
 //! hotkey is always there as the reliable way back.
+//!
+//! An edge can also ask for keys to be held while crossing (`HoldKeys`), so the pointer doesn't
+//! cross by accident. Each machine chooses for its own screen: the PC for leaving the PC, the
+//! laptop for leaving the laptop (it sends its choice, `Control::EdgeKeys`). Idea from Mouse
+//! Without Borders' "Easy Mouse" option (PROVENANCE.md).
 
-use gremlan_proto::Edge;
+use std::collections::BTreeSet;
+
+use gremlan_proto::{Edge, State};
 
 /// Widest or tallest screen area accepted, in pixels. Eight 8K screens side by side are 61,440
 /// wide. Bounding the size keeps every sum in this file far from i32 overflow.
@@ -53,6 +60,15 @@ impl Rect {
     }
 }
 
+/// Keys that must all be held for the pointer to cross an edge; empty crosses on touch.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HoldKeys {
+    /// to leave this machine's screen (this machine's own setting)
+    pub exit: Vec<u16>,
+    /// to leave the remote screen and come back (the remote machine's setting)
+    pub back: Vec<u16>,
+}
+
 /// What the capture backend must do after an event.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Transition {
@@ -81,6 +97,10 @@ pub struct Crossing {
     /// estimated remote cursor position, valid while focus is Remote
     remote_x: f64,
     remote_y: f64,
+    exit_keys: BTreeSet<u16>,
+    back_keys: BTreeSet<u16>,
+    /// keys held right now, on either machine
+    held: BTreeSet<u16>,
 }
 
 impl Crossing {
@@ -98,23 +118,51 @@ impl Crossing {
             focus: Focus::Local,
             remote_x: 0.0,
             remote_y: 0.0,
+            exit_keys: BTreeSet::new(),
+            back_keys: BTreeSet::new(),
+            held: BTreeSet::new(),
         })
+    }
+
+    /// Cross only while these keys are held (see `HoldKeys`). Without this, edges cross on touch.
+    pub fn with_hold_keys(mut self, hold: &HoldKeys) -> Self {
+        self.exit_keys = hold.exit.iter().copied().collect();
+        self.back_keys = hold.back.iter().copied().collect();
+        self
+    }
+
+    /// Feed every key event, wherever it goes, so the hold keys are known.
+    pub fn on_key(&mut self, key: u16, state: State) {
+        match state {
+            State::Pressed => self.held.insert(key),
+            State::Released => self.held.remove(&key),
+        };
+    }
+
+    /// Forget held keys, for when key-up events may have been missed (as `Hotkey::reset`).
+    pub fn reset_keys(&mut self) {
+        self.held.clear();
     }
 
     pub fn focus(&self) -> Focus {
         self.focus
     }
 
-    /// The local cursor moved to (x, y). Crosses when it touches the exit edge.
+    /// The local cursor moved to (x, y). Crosses when it touches the exit edge (with the exit
+    /// keys held, if there are any).
     pub fn on_local_position(&mut self, x: i32, y: i32) -> Option<Transition> {
-        if self.focus != Focus::Local || !self.touches_exit_edge(x, y) {
+        if self.focus != Focus::Local
+            || !self.touches_exit_edge(x, y)
+            || !self.exit_keys.is_subset(&self.held)
+        {
             return None;
         }
         Some(self.enter_remote(x, y))
     }
 
     /// Input was sent to the remote machine as a move of (dx, dy). Comes back when the estimated
-    /// remote cursor is pushed past the edge it entered by.
+    /// remote cursor is pushed past the edge it entered by (with the back keys held, if any;
+    /// without them it stops at that edge, as the remote cursor does).
     pub fn on_remote_motion(&mut self, dx: f64, dy: f64) -> Option<Transition> {
         if self.focus != Focus::Remote {
             return None;
@@ -127,7 +175,7 @@ impl Crossing {
             Edge::Top => next_y < f64::from(self.remote.top),
             Edge::Bottom => next_y >= f64::from(self.remote.bottom),
         };
-        if pushed_back {
+        if pushed_back && self.back_keys.is_subset(&self.held) {
             return Some(self.leave_remote());
         }
         // The remote cursor stops at its screen edges, so the estimate does too.

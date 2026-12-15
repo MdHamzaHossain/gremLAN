@@ -11,7 +11,7 @@ fn main() {
     use std::time::{Duration, Instant};
 
     use gremlan_proto::Edge;
-    use input_capture::crossing::Rect;
+    use input_capture::crossing::{HoldKeys, Rect};
     use input_capture::hotkey::{Hotkey, DEFAULT_KEYS};
     use input_capture::WindowsCapture;
 
@@ -27,7 +27,7 @@ fn main() {
         bottom: 1080,
     };
     let hotkey = Hotkey::new(&DEFAULT_KEYS).expect("default hotkey is not empty");
-    let capture = match WindowsCapture::start(remote, Edge::Right, hotkey) {
+    let capture = match WindowsCapture::start(remote, Edge::Right, hotkey, HoldKeys::default()) {
         Ok(capture) => capture,
         Err(e) => {
             eprintln!("{e}");

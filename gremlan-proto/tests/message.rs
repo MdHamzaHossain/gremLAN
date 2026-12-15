@@ -1,7 +1,8 @@
 //! Tests for `gremlan-proto/src/message.rs`: control messages and the shared message type.
 
 use gremlan_proto::{
-    Control, Edge, Event, Message, ProtocolError, State, MAX_GRANT_SECONDS, MAX_SCREEN_SIDE,
+    Control, Edge, Event, Message, ProtocolError, State, MAX_EDGE_KEYS, MAX_GRANT_SECONDS,
+    MAX_SCREEN_SIDE,
 };
 
 fn round_trip(message: Message) {
@@ -31,6 +32,11 @@ fn every_control_message_survives_encoding() {
         Control::Screen {
             width: 2,
             height: MAX_SCREEN_SIDE,
+        },
+        Control::EdgeKeys { keys: vec![] },
+        Control::EdgeKeys { keys: vec![29] },
+        Control::EdgeKeys {
+            keys: vec![1, 29, 42, 0xff],
         },
     ] {
         round_trip(Message::Control(control));
@@ -66,6 +72,10 @@ fn control_messages_with_wrong_lengths_are_refused() {
         vec![0x40],                        // Hello without its length byte
         vec![0x40, 3, b'P', b'C'],         // Hello shorter than it says
         vec![0x40, 1, b'P', b'C'],         // Hello longer than it says
+        vec![0x47],                        // EdgeKeys without its count
+        vec![0x47, 1, 0],                  // EdgeKeys one byte short
+        vec![0x47, 1, 0, 29, 0],           // EdgeKeys one byte long
+        vec![0x47, 0, 0],                  // no keys, but a trailing byte
     ] {
         assert!(
             matches!(
@@ -79,7 +89,7 @@ fn control_messages_with_wrong_lengths_are_refused() {
 
 #[test]
 fn unknown_control_types_are_refused() {
-    for message_type in [0x07u8, 0x3f, 0x47, 0x80, 0xff] {
+    for message_type in [0x07u8, 0x3f, 0x48, 0x80, 0xff] {
         assert!(
             Message::decode(&[message_type]).is_err(),
             "{message_type:#x}"
@@ -148,5 +158,43 @@ fn every_short_byte_string_decodes_or_is_refused_without_panicking() {
             bytes.extend((0..length).map(|i| (i * 37 + first as usize) as u8));
             let _ = Message::decode(&bytes);
         }
+    }
+}
+
+#[test]
+fn edge_keys_beyond_the_limit_or_outside_key_codes_or_repeated_are_refused() {
+    let five = Control::EdgeKeys {
+        keys: vec![1, 2, 3, 4, 5],
+    };
+    assert_eq!(Message::Control(five).encode(), Err(five_error()));
+    assert_eq!(
+        Message::decode(&[0x47, 5, 0, 1, 0, 2, 0, 3, 0, 4, 0, 5]),
+        Err(five_error())
+    );
+    // code 0, a mouse button, past the key range
+    for key in [0u16, 0x110, 0x100] {
+        let bytes = [0x47, 1, (key >> 8) as u8, key as u8];
+        assert!(
+            matches!(
+                Message::decode(&bytes),
+                Err(ProtocolError::OutOfRange { field: "key", .. })
+            ),
+            "{key:#x}"
+        );
+        assert!(Message::Control(Control::EdgeKeys { keys: vec![key] })
+            .encode()
+            .is_err());
+    }
+    assert_eq!(
+        Message::decode(&[0x47, 2, 0, 29, 0, 29]),
+        Err(ProtocolError::RepeatedKey(29))
+    );
+    assert_eq!(MAX_EDGE_KEYS, 4);
+}
+
+fn five_error() -> ProtocolError {
+    ProtocolError::OutOfRange {
+        field: "keys",
+        value: 5,
     }
 }

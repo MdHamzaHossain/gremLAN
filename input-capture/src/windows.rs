@@ -40,7 +40,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1, XBUTTON2,
 };
 
-use crate::crossing::{Crossing, Focus, Rect, Transition};
+use crate::crossing::{Crossing, Focus, HoldKeys, Rect, Transition};
 use crate::error::CaptureError;
 use crate::hotkey::Hotkey;
 use crate::ownership::{Ownership, Route};
@@ -65,13 +65,18 @@ pub struct WindowsCapture {
 
 impl WindowsCapture {
     /// Install the hooks. `remote` is the remote screen size, `exit_edge` the edge of this
-    /// desktop that leads to it.
-    pub fn start(remote: Rect, exit_edge: Edge, hotkey: Hotkey) -> Result<Self, CaptureError> {
+    /// desktop that leads to it, `hold` the keys each side's edge needs held (none: on touch).
+    pub fn start(
+        remote: Rect,
+        exit_edge: Edge,
+        hotkey: Hotkey,
+        hold: HoldKeys,
+    ) -> Result<Self, CaptureError> {
         let (event_tx, event_rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("gremlan-capture".into())
-            .spawn(move || run_hook_thread(remote, exit_edge, hotkey, event_tx, ready_tx))
+            .spawn(move || run_hook_thread(remote, exit_edge, hotkey, hold, event_tx, ready_tx))
             .map_err(|e| CaptureError::Thread(e.to_string()))?;
         let thread_id = ready_rx
             .recv()
@@ -118,6 +123,7 @@ fn run_hook_thread(
     remote: Rect,
     exit_edge: Edge,
     hotkey: Hotkey,
+    hold: HoldKeys,
     events: Sender<Event>,
     ready: Sender<Result<u32, CaptureError>>,
 ) {
@@ -136,7 +142,9 @@ fn run_hook_thread(
             GetSystemMetrics(SM_CXSCREEN) / 2,
             GetSystemMetrics(SM_CYSCREEN) / 2,
         );
-        let Some(crossing) = Crossing::new(local, remote, exit_edge) else {
+        let Some(crossing) =
+            Crossing::new(local, remote, exit_edge).map(|c| c.with_hold_keys(&hold))
+        else {
             let _ = ready.send(Err(CaptureError::InvalidScreen { local, remote }));
             return;
         };
@@ -258,6 +266,7 @@ impl HookState {
             return self.crossing.focus() == Focus::Remote;
         };
 
+        self.crossing.on_key(key, state);
         if self.hotkey.on_key(key, state) {
             let transition = self.crossing.on_hotkey();
             self.apply(transition);
@@ -356,6 +365,7 @@ impl HookState {
     /// is listening any more.
     fn force_local(&mut self) {
         self.hotkey.reset();
+        self.crossing.reset_keys();
         self.ownership.reset();
         if let Some(Transition::ToLocal { x, y }) = self.crossing.on_disconnect() {
             let _ = self.events.send(Event::ReleaseAll);

@@ -26,6 +26,8 @@ pub enum ProtocolError {
     InvalidAxis(u8),
     /// a device name was empty, too long or not valid UTF-8
     InvalidName,
+    /// a key appeared twice in a list of keys
+    RepeatedKey(u16),
 }
 
 impl Display for ProtocolError {
@@ -47,6 +49,7 @@ impl Display for ProtocolError {
             Self::InvalidEdge(e) => write!(f, "invalid screen edge: `{e}`"),
             Self::InvalidAxis(a) => write!(f, "invalid scroll axis: `{a}`"),
             Self::InvalidName => write!(f, "invalid device name"),
+            Self::RepeatedKey(key) => write!(f, "key `{key}` given twice"),
         }
     }
 }

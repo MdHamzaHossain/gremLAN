@@ -1,0 +1,105 @@
+//! Tests for `src/settings.rs`: the settings file and key names.
+
+use gremlan::settings::{self, Settings, DEFAULT_HOTKEY};
+
+#[test]
+fn an_empty_file_gives_the_defaults() {
+    let defaults = Settings::from_text("# nothing\n\n").unwrap();
+    assert_eq!(defaults, Settings::default());
+    assert!(defaults.edge.is_empty(), "auto by default");
+    assert_eq!(defaults.hotkey, DEFAULT_HOTKEY);
+}
+
+#[test]
+fn settings_survive_saving_and_loading() {
+    for settings in [
+        Settings::default(),
+        Settings {
+            edge: vec![29],
+            hotkey: vec![97, 34],
+        },
+        Settings {
+            edge: vec![29, 42, 56, 125],
+            hotkey: vec![200],
+        },
+    ] {
+        assert_eq!(Settings::from_text(&settings.to_text()).unwrap(), settings);
+    }
+}
+
+#[test]
+fn the_written_file_reads_as_names() {
+    let text = Settings {
+        edge: vec![29, 42],
+        hotkey: DEFAULT_HOTKEY.to_vec(),
+    }
+    .to_text();
+    assert!(text.contains("edge = leftctrl+leftshift\n"), "{text}");
+    assert!(
+        text.contains("hotkey = leftctrl+leftalt+leftshift+g\n"),
+        "{text}"
+    );
+    assert!(Settings::default().to_text().contains("edge = auto\n"));
+}
+
+#[test]
+fn names_aliases_case_spaces_and_numbered_keys_are_understood() {
+    let settings =
+        Settings::from_text("edge =  Ctrl + SHIFT   # comment\r\nhotkey = win+altgr+key200+f12\n")
+            .unwrap();
+    assert_eq!(settings.edge, [29, 42]);
+    assert_eq!(settings.hotkey, [125, 100, 200, 88]);
+    assert_eq!(settings::parse_edge("AUTO").unwrap(), Vec::<u16>::new());
+    assert_eq!(settings::key_names(&[200, 30]), "key200+a");
+}
+
+#[test]
+fn anything_wrong_is_an_error_not_a_guess() {
+    for text in [
+        "edge = ctrll",             // unknown key
+        "edge =",                   // empty
+        "hotkey = auto",            // a hotkey must have keys
+        "edge = a+b+c+d+e",         // more than four
+        "edge = ctrl+leftctrl",     // the same key twice
+        "edge = key0",              // not a key code
+        "edge = key256",            // past the key range (mouse buttons, joysticks)
+        "edge = key272",            // BTN_LEFT
+        "edge = auto\nedge = ctrl", // set twice
+        "edges = auto",             // unknown setting
+        "edge auto",                // no `=`
+        "hotkey = ctrl++g",         // empty name between +
+    ] {
+        assert!(Settings::from_text(text).is_err(), "{text:?} was accepted");
+    }
+}
+
+#[test]
+fn errors_name_the_line() {
+    let error = Settings::from_text("# ok\nedge = nope\n").unwrap_err();
+    assert!(error.contains("line 2"), "{error}");
+    assert!(error.contains("nope"), "{error}");
+}
+
+#[test]
+fn load_without_a_file_gives_defaults_and_save_then_load_round_trips() {
+    let dir = std::env::temp_dir().join(format!("gremlan-settings-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_file(settings::settings_path(&dir));
+    assert_eq!(settings::load(&dir).unwrap(), Settings::default());
+    let changed = Settings {
+        edge: vec![29],
+        hotkey: vec![125, 34],
+    };
+    settings::save(&dir, &changed).unwrap();
+    assert_eq!(settings::load(&dir).unwrap(), changed);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_huge_settings_file_is_refused() {
+    let dir = std::env::temp_dir().join(format!("gremlan-settings-big-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(settings::settings_path(&dir), "#".repeat(64 * 1024 + 1)).unwrap();
+    assert!(settings::load(&dir).unwrap_err().contains("too large"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

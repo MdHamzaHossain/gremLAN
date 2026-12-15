@@ -25,6 +25,12 @@ Ideas only, never code (D-3).
 - Parking the cursor at the screen centre while another machine has the input, and reading moves
   as offsets from it (`input-capture`, Windows).
 
+## Mouse Without Borders (MIT, part of Microsoft PowerToys) - https://github.com/microsoft/PowerToys
+Idea only, from its documentation, not its code.
+- "Easy Mouse": switching machines at the screen edge can be set to need Shift or Ctrl held. We
+  let each machine choose any keys for its own edges, or none (`input-capture/src/crossing.rs`,
+  `src/settings.rs`).
+
 ## Security research
 - "Trojan Source" (Nicholas Boucher and Ross Anderson, 2021, CVE-2021-42574) -
   https://trojansource.codes: Unicode direction overrides can make text display differently from

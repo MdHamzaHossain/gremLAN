@@ -25,11 +25,13 @@ pub struct Granted {
     pub reader: ChannelReader<TcpStream>,
     pub writer: ChannelWriter<TcpStream>,
     pub screen: (u32, u32),
+    /// keys the laptop wants held to cross back out of its screen; empty crosses on touch
+    pub edge_keys: Vec<u16>,
     pub seconds: u32,
     pub laptop_name: String,
 }
 
-/// Connect, check the laptop's key, read its screen size and ask for input.
+/// Connect, check the laptop's key, read its screen size and edge keys, and ask for input.
 pub fn request_control(
     address: SocketAddr,
     key: &DeviceKey,
@@ -55,6 +57,10 @@ pub fn request_control(
         Control::Screen { width, height } => (width, height),
         other => return Err(format!("expected the screen size, got {other:?}")),
     };
+    let edge_keys = match receive_control(&mut channel)? {
+        Control::EdgeKeys { keys } => keys,
+        other => return Err(format!("expected the edge keys, got {other:?}")),
+    };
     send_control(&mut channel, Control::RequestInput)?;
     let seconds = match receive_control(&mut channel)? {
         Control::Granted { seconds } => seconds,
@@ -68,6 +74,7 @@ pub fn request_control(
         reader,
         writer,
         screen,
+        edge_keys,
         seconds,
         laptop_name,
     })

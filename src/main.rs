@@ -7,6 +7,7 @@ use std::process::ExitCode;
 
 use gremlan::config::{self, DEFAULT_PORT};
 use gremlan::pairing::{self, PairingQuestions};
+use gremlan::settings;
 
 const USAGE: &str = "\
 gremLAN: one mouse and keyboard across your own machines.
@@ -14,11 +15,19 @@ gremLAN: one mouse and keyboard across your own machines.
 Usage:
   gremlan pair --listen [--port N] [--name NAME]   wait for a device to pair (run this first)
   gremlan pair <address> [--port N] [--name NAME]  pair with a device that is listening
-  gremlan receive [--port N] [--screen WxH]        Linux: let paired devices ask for control
-  gremlan control <address> [--port N] [--side right|left|top|bottom]
+  gremlan receive [--port N] [--screen WxH] [--edge E]
+                                                   Linux: let paired devices ask for control
+  gremlan control <address> [--port N] [--side right|left|top|bottom] [--edge E] [--hotkey K]
                                                    Windows: control a paired laptop; --side is
                                                    where the laptop sits (default right)
   gremlan devices                                  this device's key and the paired devices
+  gremlan settings                                 show this machine's settings
+  gremlan settings edge auto|<keys>|record         crossing out of this screen: on touch, or
+                                                   only while the keys are held
+  gremlan settings hotkey <keys>|record            the switch hotkey
+  (record: press the keys and let go; Windows only. Keys look like leftctrl+leftshift.)
+
+--edge and --hotkey change the setting for one run only.
 
 Ctrl+Alt+Shift+G always brings input back to the PC.";
 
@@ -29,6 +38,7 @@ fn main() -> ExitCode {
         Some("receive") => receive(&args[1..]),
         Some("control") => control(&args[1..]),
         Some("devices") => devices(),
+        Some("settings") => settings_command(&args[1..]),
         Some("--version" | "-V") => {
             println!("gremLAN {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -56,6 +66,8 @@ struct Options {
     name: Option<String>,
     screen: Option<(u32, u32)>,
     side: String,
+    edge: Option<Vec<u16>>,
+    hotkey: Option<Vec<u16>>,
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -66,6 +78,8 @@ fn parse(args: &[String]) -> Result<Options, String> {
         name: None,
         screen: None,
         side: "right".into(),
+        edge: None,
+        hotkey: None,
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -88,6 +102,14 @@ fn parse(args: &[String]) -> Result<Options, String> {
                     Some(parse_size(&text).ok_or("--screen must look like 1920x1080")?);
             }
             "--side" => options.side = value("--side")?,
+            "--edge" => {
+                let keys = settings::parse_edge(&value("--edge")?);
+                options.edge = Some(keys.map_err(|e| format!("--edge: {e}"))?);
+            }
+            "--hotkey" => {
+                let keys = settings::parse_keys(&value("--hotkey")?);
+                options.hotkey = Some(keys.map_err(|e| format!("--hotkey: {e}"))?);
+            }
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             _ => options.positional.push(arg.clone()),
         }
@@ -210,6 +232,69 @@ fn devices() -> Result<(), String> {
     Ok(())
 }
 
+// ---------------- settings
+
+fn settings_command(args: &[String]) -> Result<(), String> {
+    let dir = config::config_dir()?;
+    let mut current = settings::load(&dir)?;
+    match args {
+        [] => {}
+        [name, rest @ ..] if rest.len() <= 1 && (name == "edge" || name == "hotkey") => {
+            let value = rest.first().map(String::as_str);
+            let keys = match value {
+                None | Some("record") => record()?,
+                Some(text) if name == "edge" => settings::parse_edge(text)?,
+                Some(text) => settings::parse_keys(text)?,
+            };
+            if name == "edge" {
+                current.edge = keys;
+            } else {
+                current.hotkey = keys;
+            }
+            settings::save(&dir, &current)?;
+            println!("Saved.");
+        }
+        _ => return Err(format!("unknown settings command\n\n{USAGE}")),
+    }
+    println!("Settings: {}", settings::settings_path(&dir).display());
+    println!(
+        "  edge   = {}  (crossing out of this screen)",
+        settings::edge_text(&current.edge)
+    );
+    println!(
+        "  hotkey = {}  (switches machines; used when this machine controls)",
+        settings::key_names(&current.hotkey)
+    );
+    Ok(())
+}
+
+/// Record a key combination by pressing it (Windows), and confirm it.
+#[cfg(windows)]
+fn record() -> Result<Vec<u16>, String> {
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+    println!(
+        "Press the keys together, then let go ({} s). They won't reach other apps meanwhile.",
+        LIMIT.as_secs()
+    );
+    let keys = input_capture::record_keys(LIMIT)
+        .map_err(|e| e.to_string())?
+        .ok_or("no keys recorded in time; nothing changed")?;
+    settings::check_keys(&keys)?;
+    if !ask_yes_no(&format!("Recorded {}. Save?", settings::key_names(&keys))) {
+        return Err("not saved".into());
+    }
+    Ok(keys)
+}
+
+#[cfg(not(windows))]
+fn record() -> Result<Vec<u16>, String> {
+    Err(
+        "recording keys needs Windows in this version (Wayland can't see key presses \
+         outside its own window); type them instead, e.g. `leftctrl+leftshift`"
+            .into(),
+    )
+}
+
 // ---------------- receive (Linux)
 
 #[cfg(target_os = "linux")]
@@ -285,6 +370,10 @@ fn receive(args: &[String]) -> Result<(), String> {
     if store.devices().next().is_none() {
         return Err("no paired devices: run `gremlan pair --listen` first".into());
     }
+    let edge = match options.edge {
+        Some(keys) => keys,
+        None => settings::load(&dir)?.edge,
+    };
     let screen = match options.screen {
         Some(size) => size,
         None => detect_screen().ok_or("cannot find the screen size; give --screen WxH")?,
@@ -295,18 +384,25 @@ fn receive(args: &[String]) -> Result<(), String> {
     let listener = TcpListener::bind(("0.0.0.0", options.port))
         .map_err(|e| format!("cannot listen on port {}: {e}", options.port))?;
 
-    let receiver = Arc::new(Receiver::new(
-        key,
-        store,
-        screen,
-        Box::new(Uinput(device)),
-        Box::new(Prompt(Mutex::new(()))),
-        Box::new(Lock(LockWatcher::start())),
-        Box::new(Shown(0)),
-    ));
+    let receiver = Arc::new(
+        Receiver::new(
+            key,
+            store,
+            screen,
+            Box::new(Uinput(device)),
+            Box::new(Prompt(Mutex::new(()))),
+            Box::new(Lock(LockWatcher::start())),
+            Box::new(Shown(0)),
+        )
+        .with_edge_keys(edge.clone()),
+    );
     println!(
-        "Receiving on port {} (screen {}x{}). Ctrl+C stops and releases everything.",
-        options.port, screen.0, screen.1
+        "Receiving on port {} (screen {}x{}, crossing back: {}). Ctrl+C stops and releases \
+         everything.",
+        options.port,
+        screen.0,
+        screen.1,
+        edge_rule(&edge)
     );
     let ticking = Arc::clone(&receiver);
     std::thread::spawn(move || ticking.run_ticks());
@@ -348,8 +444,8 @@ fn control(args: &[String]) -> Result<(), String> {
 
     use gremlan::controller::{self, KEEP_ALIVE};
     use gremlan_proto::{Control, Edge, Message};
-    use input_capture::crossing::Rect;
-    use input_capture::hotkey::{Hotkey, DEFAULT_KEYS};
+    use input_capture::crossing::{HoldKeys, Rect};
+    use input_capture::hotkey::Hotkey;
     use input_capture::WindowsCapture;
 
     let options = parse(args)?;
@@ -371,17 +467,25 @@ fn control(args: &[String]) -> Result<(), String> {
     let dir = config::config_dir()?;
     let key = config::load_or_create_key(&dir)?;
     let store = config::load_store(&dir)?;
+    let saved = settings::load(&dir)?;
+    let exit_keys = options.edge.unwrap_or(saved.edge);
+    let hotkey_keys = options.hotkey.unwrap_or(saved.hotkey);
     let address = resolve(host, options.port)?;
 
     println!("Asking {address} for control; answer on the laptop...");
     let granted = controller::request_control(address, &key, &store)?;
     let (width, height) = granted.screen;
     println!(
-        "\"{}\" granted control for {} min. Move past the {} edge to cross; \
-         Ctrl+Alt+Shift+G comes back. Ctrl+C here (on the PC) stops.",
+        "\"{}\" granted control for {} min. Ctrl+C here (on the PC) stops.\n  \
+         to the laptop: the {} edge, {}\n  \
+         back: the laptop's edge, {} (its own setting)\n  \
+         either way: {}",
         granted.laptop_name,
         granted.seconds / 60,
-        options.side
+        options.side,
+        edge_rule(&exit_keys),
+        edge_rule(&granted.edge_keys),
+        settings::key_names(&hotkey_keys)
     );
 
     let remote = Rect {
@@ -390,8 +494,12 @@ fn control(args: &[String]) -> Result<(), String> {
         right: width as i32,
         bottom: height as i32,
     };
-    let hotkey = Hotkey::new(&DEFAULT_KEYS).ok_or("invalid hotkey")?;
-    let capture = WindowsCapture::start(remote, edge, hotkey).map_err(|e| e.to_string())?;
+    let hotkey = Hotkey::new(&hotkey_keys).ok_or("invalid hotkey")?;
+    let hold = HoldKeys {
+        exit: exit_keys,
+        back: granted.edge_keys,
+    };
+    let capture = WindowsCapture::start(remote, edge, hotkey, hold).map_err(|e| e.to_string())?;
 
     let ended = Arc::new(AtomicBool::new(false));
     let mut reader = granted.reader;
@@ -440,4 +548,13 @@ fn control(args: &[String]) -> Result<(), String> {
 #[cfg(not(windows))]
 fn control(_args: &[String]) -> Result<(), String> {
     Err("controlling another machine is Windows-only in this version".into())
+}
+
+/// "on touch", or "while leftctrl is held".
+fn edge_rule(keys: &[u16]) -> String {
+    match keys.len() {
+        0 => "on touch".into(),
+        1 => format!("while {} is held", settings::key_names(keys)),
+        _ => format!("while {} are held", settings::key_names(keys)),
+    }
 }

@@ -8,10 +8,14 @@ pub mod crossing;
 mod error;
 pub mod hotkey;
 pub mod ownership;
+#[cfg(windows)]
+mod record;
 pub mod scancode;
 #[cfg(windows)]
 mod windows;
 
 pub use error::CaptureError;
+#[cfg(windows)]
+pub use record::record_keys;
 #[cfg(windows)]
 pub use windows::WindowsCapture;

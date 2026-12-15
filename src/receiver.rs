@@ -64,6 +64,8 @@ pub struct Receiver {
     state: Mutex<State>,
     next_session: AtomicU64,
     receive_timeout: Duration,
+    /// keys to hold while crossing out of this screen, told to each controller (D-32)
+    edge_keys: Vec<u16>,
 }
 
 struct State {
@@ -100,7 +102,15 @@ impl Receiver {
             }),
             next_session: AtomicU64::new(1),
             receive_timeout: RECEIVE_TIMEOUT,
+            edge_keys: Vec::new(),
         }
+    }
+
+    /// Ask controllers to cross back out of this screen only while these keys are held (this
+    /// machine's `edge` setting). Without this they cross on touch.
+    pub fn with_edge_keys(mut self, keys: Vec<u16>) -> Self {
+        self.edge_keys = keys;
+        self
     }
 
     /// Use a different silence limit (tests use a short one).
@@ -163,6 +173,12 @@ impl Receiver {
 
         let (width, height) = self.screen;
         send(&mut writer, Control::Screen { width, height })?;
+        send(
+            &mut writer,
+            Control::EdgeKeys {
+                keys: self.edge_keys.clone(),
+            },
+        )?;
         self.lock_state().writers.insert(session, writer);
 
         let result = self.read_loop(&mut reader, peer, session);

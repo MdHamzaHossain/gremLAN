@@ -21,7 +21,8 @@ and every security rule has been broken on purpose once to see a test fail.
 | Feature (v1) | State |
 |---|---|
 | Windows PC controls a Linux laptop's mouse and keyboard (tested on GNOME, Wayland) | Capture and injection built and tested on the machines; network link in progress |
-| Cross by the screen edge, or with a hotkey (Ctrl+Alt+Shift+G) that always brings input back | Built, unit-tested |
+| Cross by the screen edge, or with a hotkey (Ctrl+Alt+Shift+G) that always brings input back | Built; PC -> T490s crossing seen working, return by edge fixed and not yet re-run |
+| Each machine chooses its own edges: cross on touch, or only while chosen keys are held; hotkey changeable (`gremlan settings`) | Built, unit-tested; not yet run between machines |
 | Pairing by a 6-digit code compared on both screens; device keys pinned | Built, tested over local TCP |
 | Per-device permissions (input, clipboard, files, each separate) and a time-limited input grant | Built, tested |
 | "Controlled by <device>" shown on the laptop; no input while it is locked | Built; lock state and notification checked on the T490s |
@@ -48,12 +49,17 @@ Then:
 | Laptop | `gremlan receive` | waits for the PC; asks "allow?" each time it connects (1 hour by default) |
 | PC | `gremlan control <laptop-ip> --side right` | move past the right edge to cross; Ctrl+Alt+Shift+G comes back |
 | Either | `gremlan devices` | this device's key and the paired devices |
+| Either | `gremlan settings` | this machine's settings: `edge` (how its own screen's edges cross) and `hotkey` |
+| Either | `gremlan settings edge leftctrl` | cross out of this machine's screen only while left Ctrl is held (`auto`: on touch, the default) |
+| PC | `gremlan settings hotkey record` | press the new switch hotkey and let go (recording is Windows only; on Linux type keys like `leftctrl+leftshift`) |
+
+`--edge` and `--hotkey` on `control` (and `--edge` on `receive`) change a setting for one run.
 
 Port 4250 (TCP) must be reachable on the laptop.
 
 ## Run the tests
 
-There is no command to run for users yet. The test suites:
+The test suites:
 
 ```sh
 cargo test --workspace                                      # everything that runs on this OS

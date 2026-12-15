@@ -1,7 +1,7 @@
 //! Tests for `input-capture/src/crossing.rs`.
 
-use gremlan_proto::Edge;
-use input_capture::crossing::{Crossing, Focus, Rect, Transition};
+use gremlan_proto::{Edge, State};
+use input_capture::crossing::{Crossing, Focus, HoldKeys, Rect, Transition};
 
 /// A 1920x1080 PC whose right edge leads to a 1920x1080 laptop.
 fn pc_with_laptop_on_the_right() -> Crossing {
@@ -239,4 +239,85 @@ fn the_smallest_and_largest_allowed_screens_work_both_ways() {
     large.on_local_position(-max, -1);
     assert_eq!(large.on_remote_motion(-1.0, 0.0), None);
     assert!(large.on_remote_motion(10.0, 0.0).is_some());
+}
+
+// ---------------- hold keys (D-32)
+
+const LEFT_CTRL: u16 = 29;
+const LEFT_SHIFT: u16 = 42;
+const G: u16 = 34;
+
+fn with_hold(exit: &[u16], back: &[u16]) -> Crossing {
+    pc_with_laptop_on_the_right().with_hold_keys(&HoldKeys {
+        exit: exit.to_vec(),
+        back: back.to_vec(),
+    })
+}
+
+#[test]
+fn an_edge_that_needs_keys_does_not_cross_without_them() {
+    let mut crossing = with_hold(&[LEFT_CTRL, LEFT_SHIFT], &[]);
+    assert_eq!(crossing.on_local_position(1919, 500), None);
+    crossing.on_key(LEFT_CTRL, State::Pressed); // only one of the two
+    assert_eq!(crossing.on_local_position(1919, 500), None);
+    assert_eq!(crossing.focus(), Focus::Local);
+}
+
+#[test]
+fn an_edge_that_needs_keys_crosses_while_all_are_held_with_others() {
+    let mut crossing = with_hold(&[LEFT_CTRL, LEFT_SHIFT], &[]);
+    crossing.on_key(LEFT_SHIFT, State::Pressed);
+    crossing.on_key(G, State::Pressed); // an extra key doesn't stop it
+    crossing.on_key(LEFT_CTRL, State::Pressed);
+    assert_eq!(
+        crossing.on_local_position(1919, 500),
+        Some(Transition::ToRemote { edge: Edge::Left })
+    );
+}
+
+#[test]
+fn releasing_a_hold_key_stops_crossing_again() {
+    let mut crossing = with_hold(&[LEFT_CTRL], &[]);
+    crossing.on_key(LEFT_CTRL, State::Pressed);
+    crossing.on_key(LEFT_CTRL, State::Released);
+    assert_eq!(crossing.on_local_position(1919, 500), None);
+}
+
+#[test]
+fn coming_back_follows_the_remote_machines_keys_not_this_ones() {
+    // This PC crosses on touch; the laptop wants Ctrl to leave it.
+    let mut crossing = with_hold(&[], &[LEFT_CTRL]);
+    assert!(crossing.on_local_position(1919, 540).is_some());
+    // Without Ctrl the estimate stops at the laptop's edge, like its cursor.
+    assert_eq!(crossing.on_remote_motion(-50.0, 0.0), None);
+    assert_eq!(crossing.focus(), Focus::Remote);
+    crossing.on_key(LEFT_CTRL, State::Pressed);
+    assert_eq!(
+        crossing.on_remote_motion(-1.0, 0.0),
+        Some(Transition::ToLocal { x: 1918, y: 540 })
+    );
+}
+
+#[test]
+fn an_auto_remote_returns_on_touch_even_if_this_machine_needs_keys() {
+    let mut crossing = with_hold(&[LEFT_CTRL], &[]);
+    crossing.on_key(LEFT_CTRL, State::Pressed);
+    assert!(crossing.on_local_position(1919, 540).is_some());
+    crossing.on_key(LEFT_CTRL, State::Released);
+    assert!(crossing.on_remote_motion(-1.0, 0.0).is_some());
+}
+
+#[test]
+fn reset_forgets_held_keys() {
+    let mut crossing = with_hold(&[LEFT_CTRL], &[]);
+    crossing.on_key(LEFT_CTRL, State::Pressed);
+    crossing.reset_keys();
+    assert_eq!(crossing.on_local_position(1919, 500), None);
+}
+
+#[test]
+fn the_hotkey_crosses_whatever_the_hold_keys() {
+    let mut crossing = with_hold(&[LEFT_CTRL], &[LEFT_CTRL]);
+    assert!(matches!(crossing.on_hotkey(), Transition::ToRemote { .. }));
+    assert!(matches!(crossing.on_hotkey(), Transition::ToLocal { .. }));
 }
