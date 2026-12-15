@@ -13,7 +13,7 @@ the machine being controlled, and nothing travels unencrypted.
 > machines, but the commands that join them have not run between two machines yet. Progress is
 > tracked in [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md).
 
-**190 tests pass on the Windows PC and 194 on each Linux laptop** (Fedora 44, Ubuntu 26.04),
+**209 tests pass on the Windows PC and 213 on the Linux laptop** (Fedora 44),
 and every security rule has been broken on purpose once to see a test fail.
 
 ## Features
@@ -114,7 +114,8 @@ docs/              threat model, test matrix, style reference
 - Only one direction in v1: the PC controls the laptops, not the other way round.
 - GNOME's pointer acceleration can make the edge-return estimate drift; the hotkey always works.
 - An administrator or root on either machine can read the device key.
-- Tested so far on one Windows 11 PC, Fedora 44 and Ubuntu 26.04 laptops, all GNOME.
+- Tested so far on one Windows 11 PC and a Fedora 44 laptop (GNOME). An Ubuntu 26.04 laptop
+  ran the earlier tests until it left the test set.
 
 ## Documents
 
