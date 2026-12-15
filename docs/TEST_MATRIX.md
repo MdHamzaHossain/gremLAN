@@ -25,7 +25,8 @@ their results up to that date; its "not yet tried" cells won't be run. v1 is tes
 | Input: expired grant stops input | not yet tried | not yet tried | |
 | Pairing and pinned keys | tested 2026-12-15: same code on both screens; each saved the other's key; T490s allows the PC input, the PC allows the T490s nothing; both lists `0600`/owner-only | not yet tried | port 4250: Fedora's FedoraWorkstation zone allows TCP 1025-65535 |
 | Capability refused by receiver | not yet tried | not yet tried | |
-| Clipboard text, manual and auto | not yet tried | not yet tried | |
+| Clipboard portal on the laptop (probe, not gremLAN itself) | tested 2026-12-16, GNOME 50.6: RemoteDesktop v2 session with no devices (`types 0`) + Clipboard v1; after Hamza allowed the dialog: read (32 bytes), write (pasted "gremLAN portal probe"), new copy noticed (`SelectionOwnerChanged`, not owner) | — | probe removed afterwards |
+| Clipboard text, manual and auto | not yet tried | — | |
 | File send and folder browse | not yet tried | not yet tried | |
 | Manual connect by IP | not yet tried | not yet tried | |
 
