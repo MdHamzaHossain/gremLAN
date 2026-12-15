@@ -26,3 +26,10 @@ input-capture = { path = "input-capture" }
 [target.'cfg(target_os = "linux")'.dependencies]
 input-injection = { path = "input-injection" }
 zbus = { version = "6.6.0", default-features = false, features = ["proxy", "default-rt"] }
+
+[profile.release]
+# Whole-program optimisation: drops the many copies of generic D-Bus code the clipboard portal
+# pulls in. Measured: Linux 4.42 -> 2.91 MB, Windows 0.83 -> 0.75 MB. Function names stay, so
+# crash reports still read; only release builds get slower.
+lto = true
+codegen-units = 1
