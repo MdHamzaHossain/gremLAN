@@ -414,6 +414,10 @@ dependencies = [
 [[package]]
 name = "gremlan-files"
 version = "0.1.0"
+dependencies = [
+ "gremlan-proto",
+ "gremlan-trust",
+]
 
 [[package]]
 name = "gremlan-proto"
