@@ -389,32 +389,30 @@ fn start_folder(dir: &std::path::Path, saved: &settings::Settings) -> gremlan_fi
     }
 }
 
-/// Runs one folder command at a time on its own thread, so the terminal stays free for
-/// `cancel` (and everything else).
-#[derive(Clone, Default)]
-struct FolderWork {
-    busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
+/// Start a folder command on `work`'s thread, or say why not; prints the failure.
+fn start_folder_command(
+    work: &gremlan::folder_commands::FolderWork,
+    command: impl FnOnce(&gremlan::folder_commands::FolderWork) -> Result<(), gremlan_files::AskError>
+        + Send
+        + 'static,
+) {
+    let started = work.start(move |work| {
+        if let Err(error) = command(work) {
+            println!("Not done: {error}");
+        }
+    });
+    if !started {
+        println!("A folder command is still running; `cancel` stops it.");
+    }
 }
 
-impl FolderWork {
-    /// Start `work` unless a command is running. `work` returns the failure to print.
-    fn start(&self, work: impl FnOnce() -> Result<(), gremlan_files::AskError> + Send + 'static) {
-        use std::sync::atomic::Ordering;
-        if self.busy.swap(true, Ordering::SeqCst) {
-            println!("A folder command is still running; `cancel` stops it.");
-            return;
-        }
-        let busy = std::sync::Arc::clone(&self.busy);
-        std::thread::spawn(move || {
-            if let Err(error) = work() {
-                println!("Not done: {error}");
-            }
-            busy.store(false, Ordering::SeqCst);
-        });
-    }
-
-    fn is_busy(&self) -> bool {
-        self.busy.load(std::sync::atomic::Ordering::SeqCst)
+/// The terminal's `cancel`.
+fn cancel_folder_command(work: &gremlan::folder_commands::FolderWork, also: impl FnOnce()) {
+    if work.cancel() {
+        also();
+        println!("Cancelling; nothing half-done is kept.");
+    } else {
+        println!("Nothing to cancel.");
     }
 }
 
@@ -503,7 +501,7 @@ fn receive(args: &[String]) -> Result<(), String> {
     fn read_terminal(terminal: &Terminal, receiver: &Arc<Receiver>, downloads: PathBuf) {
         use gremlan::folder_commands::{self, FolderCommand};
 
-        let work = FolderWork::default();
+        let work = folder_commands::FolderWork::default();
         for typed in std::io::stdin().lines().map_while(Result::ok) {
             let line = typed.trim().to_lowercase();
             let waiting = terminal
@@ -518,15 +516,15 @@ fn receive(args: &[String]) -> Result<(), String> {
             // Folder commands keep their case: paths need it.
             match folder_commands::parse(typed.trim()) {
                 Some(Err(error)) => println!("{error}"),
-                Some(Ok(FolderCommand::Cancel)) if work.is_busy() => {
-                    receiver.cancel_folder();
-                    println!("Cancelling; nothing half-done is kept.");
+                Some(Ok(FolderCommand::Cancel)) => {
+                    cancel_folder_command(&work, || receiver.cancel_folder())
                 }
-                Some(Ok(FolderCommand::Cancel)) => println!("Nothing to cancel."),
                 Some(Ok(command)) => {
                     let (receiver, downloads) = (Arc::clone(receiver), downloads.clone());
-                    work.start(move || {
+                    start_folder_command(&work, move |work| {
                         receiver.ask_folder(|asker| {
+                            // the offer is in use before this check: `cancel` reaches it either way
+                            work.check()?;
                             folder_commands::run(asker, &command, &downloads, &mut |line| {
                                 println!("{line}")
                             })
@@ -882,8 +880,7 @@ fn control(args: &[String]) -> Result<(), String> {
             }
         }
     });
-    let folder_work = FolderWork::default();
-    let folder_socket = Arc::new(std::sync::Mutex::new(None::<std::net::TcpStream>));
+    let folder_work = folder_commands::FolderWork::default();
     let mut pc_clipboard = WindowsClipboard;
     // The PC's clipboard as messages for the laptop, or nothing (and why, printed).
     // `auto`: a crossing in auto mode, which sends only a new copy (D-47) and says nothing
@@ -942,28 +939,18 @@ fn control(args: &[String]) -> Result<(), String> {
         for typed_line in typed.try_iter() {
             match folder_commands::parse(&typed_line) {
                 Some(Err(error)) => println!("{error}"),
-                Some(Ok(FolderCommand::Cancel)) if folder_work.is_busy() => {
-                    if let Some(socket) = lock_any(&folder_socket).as_ref() {
-                        let _ = socket.shutdown(std::net::Shutdown::Both);
-                    }
-                    println!("Cancelling; nothing half-done is kept.");
-                }
-                Some(Ok(FolderCommand::Cancel)) => println!("Nothing to cancel."),
+                Some(Ok(FolderCommand::Cancel)) => cancel_folder_command(&folder_work, || {}),
                 Some(Ok(command)) => {
                     let (key, store, downloads) =
                         (Arc::clone(&key), store.clone(), downloads.clone());
-                    let socket_slot = Arc::clone(&folder_socket);
-                    folder_work.start(move || {
+                    start_folder_command(&folder_work, move |work| {
                         let (mut asker, socket) =
                             controller::ask_folder_cancellable(address, &key, &store)
                                 .map_err(gremlan_files::AskError::Broken)?;
-                        *lock_any(&socket_slot) = Some(socket);
-                        let result =
-                            folder_commands::run(&mut asker, &command, &downloads, &mut |line| {
-                                println!("{line}")
-                            });
-                        lock_any(&socket_slot).take();
-                        result
+                        work.attach(socket)?;
+                        folder_commands::run(&mut asker, &command, &downloads, &mut |line| {
+                            println!("{line}")
+                        })
                     });
                 }
                 None => match typed_line.to_ascii_lowercase().as_str() {
@@ -1012,11 +999,6 @@ fn control(args: &[String]) -> Result<(), String> {
 #[cfg(not(windows))]
 fn control(_args: &[String]) -> Result<(), String> {
     Err("controlling another machine is Windows-only in this version".into())
-}
-
-#[cfg(windows)]
-fn lock_any<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 /// "on touch", or "while leftctrl is held".

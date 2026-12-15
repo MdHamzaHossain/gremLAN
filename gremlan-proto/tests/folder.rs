@@ -263,3 +263,12 @@ fn a_hand_made_path_too_deep_or_too_long_is_refused_when_decoded() {
     let too_deep = vec!["a".to_string(); MAX_PATH_DEPTH + 1];
     assert!(FolderMessage::decode(&message(&too_deep)).is_err());
 }
+
+/// Puku files-1 F3, files-2 F6: Windows opens the console for these names (checked on Windows
+/// 11: writing `CONOUT$` printed to the console and made no file).
+#[test]
+fn console_device_names_are_refused() {
+    for name in ["CONIN$", "conout$", "CONOUT$.txt"] {
+        assert!(check_file_name(name).is_err(), "{name:?} should be refused");
+    }
+}

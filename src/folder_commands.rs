@@ -9,7 +9,10 @@
 
 use std::fs;
 use std::io::{Read, Write};
+use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use gremlan_files::{kind_name, new_folder, AskError, Asker};
 use gremlan_proto::{check_file_name, EntryKind, FolderPath, NoFolder};
@@ -308,7 +311,9 @@ fn upload_target<R: Read, W: Write>(
         }
         join(folder, name)
     };
-    let Some(there) = there else {
+    // The top is always a folder: never asked, so no answer about it can mislead (review
+    // 2026-12-16, Puku files-3 F1: a host answering "not found" crashed this).
+    let Some(there) = there.filter(|there| !there.is_root()) else {
         return inside(&FolderPath::root());
     };
     // Listing answers whether it is a folder. (A very full folder costs a long listing; the
@@ -403,4 +408,81 @@ pub fn size_text(bytes: u64) -> String {
         unit += 1;
     }
     format!("{value:.1} {}", UNITS[unit])
+}
+
+/// Runs one folder command at a time on its own thread, so the terminal stays free for
+/// `cancel` (and everything else).
+#[derive(Clone, Default)]
+pub struct FolderWork {
+    busy: Arc<AtomicBool>,
+    cancelled: Arc<AtomicBool>,
+    socket: Arc<Mutex<Option<TcpStream>>>,
+}
+
+/// Frees the terminal when the command ends, even by a panic (review 2026-12-16, Puku
+/// files-4 F-05: a panic left it "still running" for good).
+struct Free(Arc<AtomicBool>);
+
+impl Drop for Free {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+impl FolderWork {
+    /// Start `work` on its own thread, unless a command is running (`false` then).
+    pub fn start(&self, work: impl FnOnce(&FolderWork) + Send + 'static) -> bool {
+        if self.busy.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        self.cancelled.store(false, Ordering::SeqCst);
+        lock(&self.socket).take();
+        let this = self.clone();
+        std::thread::spawn(move || {
+            let _free = Free(Arc::clone(&this.busy));
+            work(&this);
+            lock(&this.socket).take();
+        });
+        true
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.busy.load(Ordering::SeqCst)
+    }
+
+    /// Stop the running command (`false` if none is running): the connection it uses is closed
+    /// now, and one it gets later is refused, so a command still connecting stops too (review
+    /// 2026-12-16, Puku files-4 F-01).
+    pub fn cancel(&self) -> bool {
+        if !self.is_busy() {
+            return false;
+        }
+        self.cancelled.store(true, Ordering::SeqCst);
+        if let Some(socket) = lock(&self.socket).as_ref() {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+        true
+    }
+
+    /// For the command: the connection it uses, so `cancel` can close it. `Err` if it was
+    /// cancelled already (and then the connection is closed).
+    pub fn attach(&self, socket: TcpStream) -> Result<(), AskError> {
+        *lock(&self.socket) = Some(socket);
+        self.check()
+    }
+
+    /// For the command: `Err` if it was cancelled.
+    pub fn check(&self) -> Result<(), AskError> {
+        if self.cancelled.load(Ordering::SeqCst) {
+            if let Some(socket) = lock(&self.socket).as_ref() {
+                let _ = socket.shutdown(Shutdown::Both);
+            }
+            return Err(AskError::Broken("cancelled".into()));
+        }
+        Ok(())
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
 }

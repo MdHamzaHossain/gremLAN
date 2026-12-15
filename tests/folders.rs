@@ -633,3 +633,262 @@ fn send(writer: &mut gremlan_trust::ChannelWriter<TcpStream>, message: FolderMes
 fn receive(reader: &mut gremlan_trust::ChannelReader<TcpStream>) -> FolderMessage {
     FolderMessage::decode(&reader.receive().unwrap()).unwrap()
 }
+
+// ----- Puku files review, 2026-12-16 (reviews/puku-files.md) -----
+
+/// A hostile laptop for the PC to ask: it sends the screen and edge keys, reads `OpenFolder`,
+/// then runs `script`.
+fn hostile_laptop(
+    pc: &Pc,
+    script: impl FnOnce(
+            &mut gremlan_trust::ChannelReader<TcpStream>,
+            &mut gremlan_trust::ChannelWriter<TcpStream>,
+        ) + Send
+        + 'static,
+) -> (SocketAddr, TrustStore) {
+    let fake = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = fake.local_addr().unwrap();
+    let key = DeviceKey::generate().unwrap();
+    let mut store = pc.store.clone();
+    store
+        .pair(key.public(), "hostile", Capabilities::none())
+        .unwrap();
+    std::thread::spawn(move || {
+        let (stream, _) = fake.accept().unwrap();
+        let channel = Channel::accept(stream, &key, |_| true).unwrap();
+        let (mut reader, mut writer) = channel.split().unwrap();
+        for control in [
+            Control::Screen {
+                width: 100,
+                height: 100,
+            },
+            Control::EdgeKeys { keys: Vec::new() },
+        ] {
+            writer
+                .send(&Message::Control(control).encode().unwrap())
+                .unwrap();
+        }
+        let _open = reader.receive().unwrap();
+        script(&mut reader, &mut writer);
+    });
+    (address, store)
+}
+
+/// Puku files-2 F2, files-3 F2: a hostile host can't grow a listing without end.
+#[test]
+fn a_hostile_host_cannot_send_an_endless_listing() {
+    let (_laptop, pc) = setup(Capabilities::none(), Host::none(), Capabilities::none());
+    let (address, store) = hostile_laptop(&pc, |reader, writer| {
+        let _list = reader.receive();
+        for i in 0..=gremlan_files::MAX_LIST_ENTRIES {
+            let entry = FolderMessage::Entry {
+                name: format!("f{i}"),
+                kind: gremlan_proto::EntryKind::File,
+                size: 1,
+                modified: 0,
+            };
+            if writer.send(&entry.encode().unwrap()).is_err() {
+                return;
+            }
+        }
+        let _ = writer.send(&FolderMessage::ListEnd { more: false }.encode().unwrap());
+    });
+    let mut asker = controller::ask_folder(address, &pc.key, &store).unwrap();
+    let result = asker.list(&FolderPath::root());
+    assert!(
+        matches!(result, Err(AskError::Broken(_))),
+        "{:?}",
+        result.map(|r| r.0.len())
+    );
+}
+
+/// Puku files-3 F1: `upload <file> /` never asks the host about the top, so a host answering
+/// "not found" can't crash the command (it subtracted one from zero).
+#[test]
+fn upload_to_the_top_does_not_crash_whatever_the_host_answers() {
+    let place = Place::new("hostile-top");
+    let local = place.local("f.txt", "x");
+    let (_laptop, pc) = setup(Capabilities::none(), Host::none(), Capabilities::none());
+    let (address, store) = hostile_laptop(&pc, |reader, writer| {
+        while reader.receive().is_ok() {
+            let refused = FolderMessage::Refused {
+                reason: NoFolder::NotFound,
+            };
+            if writer.send(&refused.encode().unwrap()).is_err() {
+                return;
+            }
+        }
+    });
+    let mut asker = controller::ask_folder(address, &pc.key, &store).unwrap();
+    let command = gremlan::folder_commands::parse(&format!(r#"upload "{}" /"#, local.display()))
+        .unwrap()
+        .unwrap();
+    let result =
+        gremlan::folder_commands::run(&mut asker, &command, &place.downloads(), &mut |_| {});
+    assert_eq!(result, Err(AskError::Refused(NoFolder::NotFound)));
+}
+
+/// Puku files-4 F-04: a PC slow to read (a virus scan, a slow disk) doesn't break a download
+/// from the laptop (the session's 2-second write limit used to apply).
+#[test]
+fn a_slow_reader_does_not_break_a_download() {
+    let place = Place::new("slow");
+    fs::write(place.shared().join("big.bin"), vec![3u8; 30_000_000]).unwrap();
+    let (laptop, pc) = setup(with(READ), place.host(), Capabilities::none());
+    let (mut reader, mut writer) = raw_folder(&laptop, &pc);
+    send(
+        &mut writer,
+        FolderMessage::Download {
+            path: path("big.bin"),
+        },
+    );
+    let FolderMessage::FileStart { size } = receive(&mut reader) else {
+        panic!("expected FileStart")
+    };
+    std::thread::sleep(Duration::from_secs(3));
+    let mut got = 0u64;
+    while got < size {
+        match FolderMessage::decode(&reader.receive().expect("the laptop kept sending")).unwrap() {
+            FolderMessage::FileData { bytes } => got += bytes.len() as u64,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(got, 30_000_000);
+}
+
+/// Puku files-2 F3: one device can't hold folder connections without end (each is a thread).
+#[test]
+fn one_device_cannot_open_folder_connections_without_end() {
+    let place = Place::new("many");
+    let (laptop, pc) = setup(with(READ), place.host(), Capabilities::none());
+    let list = |connection: &mut (
+        gremlan_trust::ChannelReader<TcpStream>,
+        gremlan_trust::ChannelWriter<TcpStream>,
+    )| {
+        connection
+            .1
+            .send(
+                &FolderMessage::List {
+                    path: FolderPath::root(),
+                }
+                .encode()
+                .unwrap(),
+            )
+            .ok()?;
+        connection.0.receive().ok()
+    };
+    let mut open: Vec<_> = (0..gremlan::receiver::MAX_FOLDER_CONNECTIONS)
+        .map(|_| raw_folder(&laptop, &pc))
+        .collect();
+    for connection in &mut open {
+        assert!(list(connection).is_some());
+    }
+    let mut extra = raw_folder(&laptop, &pc);
+    assert!(list(&mut extra).is_none(), "one too many was served");
+    drop(open);
+    wait_until("a connection is served again", || {
+        list(&mut raw_folder(&laptop, &pc)).is_some()
+    });
+}
+
+/// Puku files-2 F4: a new offer from the same PC while its old one is in use neither breaks
+/// the transfer nor leaves a dead offer behind.
+#[test]
+fn a_new_offer_during_a_transfer_leaves_both_working() {
+    let pc_place = Place::new("re-offer");
+    fs::write(pc_place.shared().join("big.bin"), vec![5u8; 20_000_000]).unwrap();
+    let (laptop, pc) = setup(Capabilities::none(), Host::none(), with(READ));
+    let pc = Arc::new(pc);
+    let offer_again = |host: Host| {
+        let (pc, address) = (Arc::clone(&pc), laptop.address);
+        std::thread::spawn(move || controller::serve_folder(address, &pc.key, &pc.store, &host));
+    };
+    offer_again(pc_place.host());
+    wait_until("the PC offered its folder", || {
+        laptop.receiver.folder_offered()
+    });
+    let downloads = pc_place.base.join("laptop-downloads");
+    fs::create_dir_all(&downloads).unwrap();
+    let result = laptop.receiver.ask_folder(|asker| {
+        offer_again(pc_place.host());
+        wait_until("the second offer", || laptop.receiver.folder_offered());
+        asker.download(&path("big.bin"), &downloads)
+    });
+    assert!(result.is_ok(), "{result:?}");
+    let listed = laptop
+        .receiver
+        .ask_folder(|asker| asker.list(&FolderPath::root()));
+    assert!(listed.is_ok(), "{listed:?}");
+}
+
+/// Puku files-2 F5, files-4 F-06: `cancel` stops the transfer in use, not every other
+/// machine's offer.
+#[test]
+fn cancel_stops_only_the_transfer_in_use() {
+    let laptop_key = DeviceKey::generate().unwrap();
+    let (pc1, pc2) = (
+        DeviceKey::generate().unwrap(),
+        DeviceKey::generate().unwrap(),
+    );
+    let mut store = TrustStore::new();
+    store
+        .pair(pc1.public(), "PC 1", Capabilities::none())
+        .unwrap();
+    store
+        .pair(pc2.public(), "PC 2", Capabilities::none())
+        .unwrap();
+    let mut pc_store = TrustStore::new();
+    pc_store
+        .pair(laptop_key.public(), "T490s", with(READ))
+        .unwrap();
+    let receiver = Arc::new(Receiver::new(
+        laptop_key,
+        store,
+        (1920, 1080),
+        Box::new(Nobody),
+        Box::new(Nobody),
+        Box::new(Nobody),
+        Box::new(Nobody),
+    ));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let serving = Arc::clone(&receiver);
+    std::thread::spawn(move || serving.serve(listener));
+
+    let small = Place::new("cancel-one-small");
+    small.put("small.txt", "still here");
+    let big = Place::new("cancel-one-big");
+    fs::write(big.shared().join("big.bin"), vec![7u8; 20_000_000]).unwrap();
+    // PC 2 offers first, PC 1 last: the most recent offer (PC 1's) is used first.
+    for (key, place) in [(pc2, &small), (pc1, &big)] {
+        let (store, host) = (pc_store.clone(), place.host());
+        let before = Arc::clone(&receiver);
+        let count =
+            std::thread::spawn(move || controller::serve_folder(address, &key, &store, &host));
+        drop(count);
+        wait_until("an offer", || before.folder_offered());
+    }
+    let newest_has = |name: &str| {
+        receiver
+            .ask_folder(|asker| asker.list(&FolderPath::root()))
+            .map(|(entries, _)| entries.iter().any(|e| e.name == name))
+            .unwrap_or(false)
+    };
+    wait_until("PC 1's offer is the newest", || newest_has("big.bin"));
+    let downloads = big.base.join("laptop-downloads");
+    fs::create_dir_all(&downloads).unwrap();
+    // cancel once the download has started (its hidden temporary file is there), and before
+    // the next command, so the cancel can't land on that one
+    let (canceller, watched) = (Arc::clone(&receiver), downloads.clone());
+    let cancelling = std::thread::spawn(move || {
+        wait_until("the download started", || {
+            fs::read_dir(&watched).unwrap().count() > 0
+        });
+        canceller.cancel_folder();
+    });
+    let cut = receiver.ask_folder(|asker| asker.download(&path("big.bin"), &downloads));
+    cancelling.join().unwrap();
+    assert!(matches!(cut, Err(AskError::Broken(_))), "{cut:?}");
+    let listed = receiver.ask_folder(|asker| asker.list(&FolderPath::root()));
+    assert!(listed.is_ok(), "PC 2's offer was cut too: {listed:?}");
+}

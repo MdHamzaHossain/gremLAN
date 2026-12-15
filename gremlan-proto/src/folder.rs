@@ -44,10 +44,12 @@ const TYPE_REFUSED: u8 = 0x6b;
 const FORBIDDEN: [char; 9] = ['/', '\\', ':', '*', '?', '"', '<', '>', '|'];
 
 /// Windows device names: a file called `NUL` or `com1.txt` opens a device, not a file.
-const DEVICE_NAMES: [&str; 28] = [
+/// `CONIN$` and `CONOUT$` are the console (review 2026-12-16: writing `CONOUT$` on Windows 11
+/// printed to the console and made no file).
+const DEVICE_NAMES: [&str; 30] = [
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
     "COM9", "COM¹", "COM²", "COM³", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8",
-    "LPT9", "LPT¹", "LPT²", "LPT³",
+    "LPT9", "LPT¹", "LPT²", "LPT³", "CONIN$", "CONOUT$",
 ];
 
 /// Whether `name` may be one name in a shared-folder path.

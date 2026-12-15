@@ -460,3 +460,44 @@ fn entries_too_long_for_a_path_are_skipped_not_fatal() {
         "{said:?}"
     );
 }
+
+/// Puku files-4 F-01: `cancel` typed while a command is still connecting used to print
+/// "Cancelling" and stop nothing; now the command stops as soon as it has its connection.
+#[test]
+fn cancel_before_the_connection_is_made_still_stops_the_command() {
+    use std::io::Read as _;
+    use std::sync::mpsc;
+    let work = folder_commands::FolderWork::default();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (go, wait) = mpsc::channel::<()>();
+    let (said, heard) = mpsc::channel();
+    assert!(work.start(move |work| {
+        wait.recv().unwrap();
+        let socket = TcpStream::connect(address).unwrap();
+        said.send(work.attach(socket)).unwrap();
+    }));
+    assert!(work.cancel());
+    go.send(()).unwrap();
+    assert!(matches!(heard.recv().unwrap(), Err(AskError::Broken(_))));
+    let (mut accepted, _) = listener.accept().unwrap();
+    assert_eq!(
+        accepted.read(&mut [0u8; 1]).unwrap(),
+        0,
+        "the connection was closed"
+    );
+}
+
+/// Puku files-3 F1, files-4 F-05: a command that panics doesn't leave the terminal "busy".
+#[test]
+fn a_command_that_panics_frees_the_terminal() {
+    let work = folder_commands::FolderWork::default();
+    assert!(work.start(|_| panic!("deliberately, for this test")));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while work.is_busy() {
+        assert!(std::time::Instant::now() < deadline, "still busy");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(work.start(|_| {}));
+    assert!(!work.cancel() || work.is_busy());
+}

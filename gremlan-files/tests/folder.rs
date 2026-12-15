@@ -489,3 +489,25 @@ fn an_upload_bigger_than_the_free_space_is_refused_before_any_byte() {
     assert_eq!(fs::read_dir(place.shared()).unwrap().count(), 0);
     assert!(folder.upload(&path("small.bin"), 1, false).is_ok());
 }
+
+/// Puku files-1 F1, files-2 F8: a log past its size limit used to turn the shared folder off at
+/// every start, for good. Now it is kept beside the new log as `.old`, and a new log starts.
+#[test]
+fn a_log_past_its_limit_is_set_aside_and_a_new_one_starts() {
+    let place = Place::new("log-full");
+    let full = log_at(&place);
+    // made owner-only, as gremLAN makes it, then grown (sparse: no real 65 MiB written)
+    gremlan_trust::files::save_private_text(&full, "").unwrap();
+    let file = fs::OpenOptions::new().write(true).open(&full).unwrap();
+    file.set_len(65 * 1024 * 1024).unwrap();
+    drop(file);
+    let mut log = ChangeLog::open(&full).unwrap();
+    let old = full.with_file_name("shared-folder.log.old");
+    assert_eq!(fs::metadata(&old).unwrap().len(), 65 * 1024 * 1024);
+    assert_eq!(
+        log.record("T490s", Change::Uploaded, &path("a.txt"), at(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(fs::read_to_string(&full).unwrap().lines().count(), 1);
+}

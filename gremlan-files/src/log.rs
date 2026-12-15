@@ -6,7 +6,7 @@
 //! like the key, and version numbers are rebuilt from it when it is opened.
 
 use std::collections::HashMap;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -29,6 +29,19 @@ impl ChangeLog {
     pub fn open(path: &Path) -> Result<Self, String> {
         let text = match files::load_private_text(path, MAX_LOG_BYTES) {
             Ok(text) => text,
+            // Full: kept as `.old` and a new log starts (version numbers start over), so a
+            // busy folder isn't turned off at every start (review 2026-12-16, Puku files-1 F1).
+            Err(FileError::TooLarge { .. }) => {
+                let mut old = path.as_os_str().to_owned();
+                old.push(".old");
+                fs::rename(path, &old).map_err(|e| e.to_string())?;
+                eprintln!(
+                    "The shared-folder log was full; kept as {} and started again.",
+                    Path::new(&old).display()
+                );
+                files::save_private_text(path, "").map_err(|e| e.to_string())?;
+                String::new()
+            }
             Err(FileError::NotFound) => {
                 files::save_private_text(path, "").map_err(|e| e.to_string())?;
                 String::new()

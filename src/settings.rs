@@ -90,6 +90,11 @@ impl Settings {
         let mut seen = Vec::new();
         for (number, line) in text.lines().enumerate() {
             let at = |message: String| format!("settings line {}: {message}", number + 1);
+            // A folder may not hold `#` (`parse_share`), so a `#` on a share line would cut it
+            // to a different folder: refused instead (review 2026-12-16, Puku files-4 F-03).
+            if line.trim_start().starts_with("share") && line.contains('#') {
+                return Err(at("a share line can't hold `#` (or a comment)".into()));
+            }
             let line = line.split('#').next().unwrap_or_default().trim();
             if line.is_empty() {
                 continue;

@@ -239,3 +239,12 @@ fn the_shared_folder_setting_reads_back_and_refuses_what_the_file_cant_hold() {
         .share
         .is_none());
 }
+
+/// Puku files-4 F-03: a hand-written `share` with `#` in it is refused, not cut at the `#`
+/// (which shared a different folder).
+#[test]
+fn a_share_line_with_a_hash_is_refused_not_cut_short() {
+    assert!(Settings::from_text("share = C:\\work#2\n").is_err());
+    assert!(Settings::from_text("share = /home/me/secret # notes\n").is_err());
+    assert!(Settings::from_text("# share = /x\n").is_ok());
+}

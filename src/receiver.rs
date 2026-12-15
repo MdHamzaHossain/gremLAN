@@ -63,6 +63,10 @@ pub const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long this machine waits for each answer when it uses another machine's folder.
 pub const FOLDER_ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Folder connections one device may have served at once (each is a thread); one more is
+/// closed at once (review 2026-12-16, Puku files-2 F3).
+pub const MAX_FOLDER_CONNECTIONS: usize = 4;
+
 /// Where input goes on this machine (uinput on Linux, a recorder in tests).
 pub trait Injector: Send {
     fn inject(&mut self, event: Event) -> Result<(), String>;
@@ -105,16 +109,39 @@ pub struct Receiver {
     last_shared: LastShared,
     /// this machine's shared folder, or `Host::none()`
     folder: Host,
-    /// folders other machines offered this one (`OpenFolder { yours: false }`)
+    /// folders other machines offered this one (`OpenFolder { yours: false }`), one each
     offered: Mutex<Vec<Offered>>,
-    /// their sockets, kept apart so `cancel_folder` can reach one in use
-    offered_sockets: Mutex<Vec<(PublicKey, TcpStream)>>,
+    /// the socket of the offer `ask_folder` is using, so `cancel_folder` stops that one only
+    in_use: Mutex<Option<TcpStream>>,
+    /// how many folder connections each device has being served (`MAX_FOLDER_CONNECTIONS`)
+    folder_served: Mutex<HashMap<PublicKey, usize>>,
 }
 
 /// A folder another machine offered: ask it things with `Receiver::ask_folder`.
 struct Offered {
     peer: PublicKey,
     asker: Asker<TcpStream, TcpStream>,
+    socket: TcpStream,
+    /// when it was offered: the list stays in this order, newest last
+    at: Instant,
+}
+
+/// One of a device's served folder connections; gives its place back when dropped.
+struct Served<'r> {
+    receiver: &'r Receiver,
+    peer: PublicKey,
+}
+
+impl Drop for Served<'_> {
+    fn drop(&mut self) {
+        let mut served = lock_any(&self.receiver.folder_served);
+        if let Some(count) = served.get_mut(&self.peer) {
+            *count -= 1;
+            if *count == 0 {
+                served.remove(&self.peer);
+            }
+        }
+    }
 }
 
 struct State {
@@ -165,7 +192,8 @@ impl Receiver {
             last_shared: LastShared::default(),
             folder: Host::none(),
             offered: Mutex::new(Vec::new()),
-            offered_sockets: Mutex::new(Vec::new()),
+            in_use: Mutex::new(None),
+            folder_served: Mutex::new(HashMap::new()),
         }
     }
 
@@ -182,7 +210,8 @@ impl Receiver {
     }
 
     /// Use the folder the most recent machine offered. If the connection breaks (or is
-    /// cancelled), it is dropped; the offering machine opens a new one.
+    /// cancelled), it is dropped; the offering machine opens a new one. If that machine offered
+    /// again meanwhile, the newer offer is kept (review 2026-12-16, Puku files-2 F4).
     pub fn ask_folder<T>(
         &self,
         use_it: impl FnOnce(&mut Asker<TcpStream, TcpStream>) -> Result<T, AskError>,
@@ -192,23 +221,26 @@ impl Receiver {
                 "no connected device offers its folder".into(),
             ));
         };
+        *lock_any(&self.in_use) = offered.socket.try_clone().ok();
         let result = use_it(&mut offered.asker);
-        if matches!(result, Err(AskError::Broken(_))) {
-            let mut sockets = lock_any(&self.offered_sockets);
-            for (_, socket) in sockets.iter().filter(|(peer, _)| *peer == offered.peer) {
-                let _ = socket.shutdown(Shutdown::Both);
-            }
-            sockets.retain(|(peer, _)| *peer != offered.peer);
+        lock_any(&self.in_use).take();
+        let mut list = lock_any(&self.offered);
+        if matches!(result, Err(AskError::Broken(_))) || list.iter().any(|o| o.peer == offered.peer)
+        {
+            let _ = offered.socket.shutdown(Shutdown::Both);
         } else {
-            lock_any(&self.offered).push(offered);
+            // back in its place by when it was offered, so "the most recent offer" stays the
+            // one offered last, not the one used last
+            let place = list.partition_point(|o| o.at <= offered.at);
+            list.insert(place, offered);
         }
         result
     }
 
-    /// Stop any transfer with an offered folder now (the terminal's `cancel`). The partial file
-    /// is deleted by the transfer that was cut off.
+    /// Stop the transfer `ask_folder` is doing now (the terminal's `cancel`), and only that one
+    /// (review 2026-12-16, Puku files-2 F5). The partial file is deleted by the transfer.
     pub fn cancel_folder(&self) {
-        for (_, socket) in lock_any(&self.offered_sockets).iter() {
+        if let Some(socket) = lock_any(&self.in_use).as_ref() {
             let _ = socket.shutdown(Shutdown::Both);
         }
     }
@@ -223,6 +255,21 @@ impl Receiver {
         yours: bool,
     ) -> Result<(), String> {
         if yours {
+            let _served = {
+                let mut served = lock_any(&self.folder_served);
+                let count = served.entry(peer).or_insert(0);
+                if *count >= MAX_FOLDER_CONNECTIONS {
+                    return Err(format!(
+                        "{} has {MAX_FOLDER_CONNECTIONS} folder connections already",
+                        self.name_of(&peer)
+                    ));
+                }
+                *count += 1;
+                Served {
+                    receiver: self,
+                    peer,
+                }
+            };
             let access = Access::of(&self.store, &peer);
             let ended = self
                 .folder
@@ -236,21 +283,18 @@ impl Receiver {
         stream
             .set_read_timeout(Some(FOLDER_ANSWER_TIMEOUT))
             .map_err(|e| e.to_string())?;
-        let socket = stream.try_clone().map_err(|e| e.to_string())?;
-        {
-            // One offer per machine: a new one replaces the last.
-            let mut sockets = lock_any(&self.offered_sockets);
-            for (_, old) in sockets.iter().filter(|(p, _)| *p == peer) {
-                let _ = old.shutdown(Shutdown::Both);
-            }
-            sockets.retain(|(p, _)| *p != peer);
-            sockets.push((peer, socket));
-        }
+        // One offer per machine: a new one replaces the last waiting one. One being used
+        // carries on, and is dropped when it is done (`ask_folder`).
         let mut offered = lock_any(&self.offered);
+        for old in offered.iter().filter(|o| o.peer == peer) {
+            let _ = old.socket.shutdown(Shutdown::Both);
+        }
         offered.retain(|o| o.peer != peer);
         offered.push(Offered {
             peer,
             asker: Asker::new(reader, writer),
+            socket: stream,
+            at: Instant::now(),
         });
         Ok(())
     }

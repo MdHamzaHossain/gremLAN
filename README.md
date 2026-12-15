@@ -131,6 +131,8 @@ docs/              threat model, test matrix, style reference
 
 - Not released: no installer or signed build yet; build it with `cargo build --release`.
 - The shared folder keeps no old copies: replacing or deleting is final (the log records it).
+- If `gremlan control` exits mid-transfer (kill switch, grant ended), a hidden `.gremlan-…`
+  temporary file can stay behind; it is never listed and can be deleted.
 - Only one direction in v1: the PC controls the laptops, not the other way round.
 - GNOME's pointer acceleration can make the edge-return estimate drift; the hotkey always works.
 - An administrator or root on either machine can read the device key.

@@ -3,8 +3,9 @@
 //!
 //! The host decides what is allowed; this side only keeps its own disk safe. A download is
 //! written to a hidden temporary file and appears under its name only when complete, never over
-//! an existing file (`name (1).ext` instead); a cut-off download leaves nothing behind. The
-//! downloaded file's name is the one this side asked for, never one the host chose.
+//! an existing file (`name (1).ext` instead); a cut-off download leaves nothing behind. A file's
+//! name is the one this side asked for; inside a folder downloaded whole, the names are the
+//! host's, checked like every name (review 2026-12-16, Puku files-3 F4).
 //!
 //! After a `Broken` error the connection is in an unknown state: drop the `Asker`.
 
@@ -17,7 +18,7 @@ use gremlan_proto::{FolderMessage, FolderPath, NoFolder, MAX_FILE_CHUNK};
 use gremlan_trust::{ChannelReader, ChannelWriter};
 
 use crate::folder::temp_file;
-use crate::host::{receive, send};
+use crate::host::{receive, send, MAX_LIST_ENTRIES};
 use crate::Entry;
 
 /// Most `name (n)` tries when a downloaded name is taken.
@@ -64,12 +65,19 @@ impl<R: Read, W: Write> Asker<R, W> {
         Self { reader, writer }
     }
 
-    /// What is in the folder at `path`, and whether the host had more than it sent.
+    /// What is in the folder at `path`, and whether the host had more than it sent. A host that
+    /// sends more than `MAX_LIST_ENTRIES` (what a real host stops at) is broken or hostile: the
+    /// listing would only grow (review 2026-12-16, Puku files-2 F2).
     pub fn list(&mut self, path: &FolderPath) -> Result<(Vec<Entry>, bool), AskError> {
         self.send(FolderMessage::List { path: path.clone() })?;
         let mut entries = Vec::new();
         loop {
             match self.receive()? {
+                FolderMessage::Entry { .. } if entries.len() >= MAX_LIST_ENTRIES => {
+                    return Err(AskError::Broken(
+                        "the other side listed more entries than it may".into(),
+                    ))
+                }
                 FolderMessage::Entry {
                     name,
                     kind,
