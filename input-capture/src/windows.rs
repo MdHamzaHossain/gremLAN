@@ -11,6 +11,7 @@
 //! - The kill switch brings input back and from then on lets everything through, until the
 //!   owner (who polls `kill_switch_pressed`) closes the connection (D-34). It is checked before
 //!   the hotkey, so it works whatever the hotkey is.
+//! - The clipboard shortcut only reports `Action::ShareClipboard` (D-36); the owner decides.
 //! - A key or button pressed here is released here, even if the pointer crossed in between, so
 //!   nothing sticks on this machine. Keys held on the remote side get `ReleaseAll` on return.
 //! - Injected events (from other software, or from us) are never forwarded.
@@ -62,9 +63,17 @@ const BTN_SIDE: u16 = 0x113;
 const BTN_EXTRA: u16 = 0x114;
 
 /// A running capture. Dropping it removes the hooks and returns input to this machine.
+/// Something the user asked for with a shortcut, for the owner of the capture to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// the clipboard shortcut: share the clipboard of the machine the pointer is on
+    ShareClipboard { on_remote: bool },
+}
+
 pub struct WindowsCapture {
     thread_id: u32,
     events: Receiver<Event>,
+    actions: Receiver<Action>,
     thread: Option<JoinHandle<()>>,
     killed: Arc<AtomicBool>,
 }
@@ -75,22 +84,26 @@ struct Setup {
     exit_edge: Edge,
     hotkey: Hotkey,
     kill: Hotkey,
+    clipboard: Hotkey,
     hold: HoldKeys,
     killed: Arc<AtomicBool>,
+    actions: Sender<Action>,
 }
 
 impl WindowsCapture {
     /// Install the hooks. `remote` is the remote screen size, `exit_edge` the edge of this
     /// desktop that leads to it, `hold` the keys each side's edge needs held (none: on touch),
-    /// `kill` the kill switch.
+    /// `kill` the kill switch, `clipboard` the clipboard shortcut.
     pub fn start(
         remote: Rect,
         exit_edge: Edge,
         hotkey: Hotkey,
         kill: Hotkey,
+        clipboard: Hotkey,
         hold: HoldKeys,
     ) -> Result<Self, CaptureError> {
         let (event_tx, event_rx) = mpsc::channel();
+        let (action_tx, action_rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel();
         let killed = Arc::new(AtomicBool::new(false));
         let setup = Setup {
@@ -98,8 +111,10 @@ impl WindowsCapture {
             exit_edge,
             hotkey,
             kill,
+            clipboard,
             hold,
             killed: Arc::clone(&killed),
+            actions: action_tx,
         };
         let thread = std::thread::Builder::new()
             .name("gremlan-capture".into())
@@ -111,9 +126,15 @@ impl WindowsCapture {
         Ok(Self {
             thread_id,
             events: event_rx,
+            actions: action_rx,
             thread: Some(thread),
             killed,
         })
+    }
+
+    /// What the user asked for with a shortcut, in order.
+    pub fn actions(&self) -> &Receiver<Action> {
+        &self.actions
     }
 
     /// True once the kill switch was pressed. Input is already back here, and the final
@@ -159,8 +180,10 @@ fn run_hook_thread(setup: Setup, events: Sender<Event>, ready: Sender<Result<u32
         exit_edge,
         hotkey,
         kill,
+        clipboard,
         hold,
         killed,
+        actions,
     } = setup;
     // SAFETY: all calls below are plain Win32 calls on this thread with valid arguments; the
     // hook functions are `extern "system"` with the signature Windows expects.
@@ -188,6 +211,8 @@ fn run_hook_thread(setup: Setup, events: Sender<Event>, ready: Sender<Result<u32
                 crossing,
                 hotkey,
                 kill,
+                clipboard,
+                actions,
                 killed,
                 ownership: Ownership::new(),
                 events,
@@ -282,6 +307,8 @@ struct HookState {
     crossing: Crossing,
     hotkey: Hotkey,
     kill: Hotkey,
+    clipboard: Hotkey,
+    actions: Sender<Action>,
     /// set by the kill switch; from then on every event passes through untouched
     killed: Arc<AtomicBool>,
     events: Sender<Event>,
@@ -314,6 +341,11 @@ impl HookState {
             // Queue ReleaseAll and Leave first, then tell the owner.
             self.force_local();
             self.killed.store(true, Ordering::SeqCst);
+            return true;
+        }
+        if self.clipboard.on_key(key, state) {
+            let on_remote = self.crossing.focus() == Focus::Remote;
+            let _ = self.actions.send(Action::ShareClipboard { on_remote });
             return true;
         }
         if self.hotkey.on_key(key, state) {
@@ -418,6 +450,7 @@ impl HookState {
     fn force_local(&mut self) {
         self.hotkey.reset();
         self.kill.reset();
+        self.clipboard.reset();
         self.crossing.reset_keys();
         self.ownership.reset();
         if let Some(Transition::ToLocal { x, y }) = self.crossing.on_disconnect() {

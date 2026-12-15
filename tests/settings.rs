@@ -139,5 +139,52 @@ fn a_kill_switch_overlapping_the_hotkey_is_refused() {
         assert!(error.contains("must differ"), "{text:?}: {error}");
     }
     // Sharing some keys is fine, as the defaults do.
-    assert!(settings::check_shortcuts(&DEFAULT_HOTKEY, &DEFAULT_KILL_SWITCH).is_ok());
+    assert!(Settings::default().check_shortcuts().is_ok());
+}
+
+#[test]
+fn the_clipboard_settings_default_to_manual_with_password_managers_ignored() {
+    let defaults = Settings::default();
+    assert!(!defaults.clipboard_auto);
+    assert_eq!(
+        settings::key_names(&defaults.clipboard_shortcut),
+        "leftctrl+leftalt+leftshift+c"
+    );
+    assert!(defaults
+        .clipboard_ignore
+        .contains(&"keepassxc.exe".to_string()));
+    // and they survive being written and read back
+    assert_eq!(Settings::from_text(&defaults.to_text()).unwrap(), defaults);
+}
+
+#[test]
+fn the_clipboard_settings_are_read_from_the_file() {
+    let settings = Settings::from_text(
+        "clipboard = auto\nclipboard-shortcut = ctrl+alt+v\nclipboard-ignore = KeePass.exe ,  pass\n",
+    )
+    .unwrap();
+    assert!(settings.clipboard_auto);
+    assert_eq!(settings.clipboard_shortcut, [29, 56, 47]);
+    assert_eq!(settings.clipboard_ignore, ["KeePass.exe", "pass"]);
+    let none = Settings::from_text("clipboard-ignore =").unwrap();
+    assert!(none.clipboard_ignore.is_empty());
+}
+
+#[test]
+fn wrong_clipboard_settings_are_refused() {
+    for text in [
+        "clipboard = sometimes",
+        "clipboard-ignore = C:\\Program Files\\KeePass\\KeePass.exe",
+        "clipboard-shortcut = ctrl+alt+shift+k", // the kill switch
+        "clipboard-shortcut = ctrl+alt+shift",   // inside the hotkey
+        // the hotkey only (the kill switch moved away), so every pair is checked, not just one
+        "killswitch = ctrl+alt+k\nclipboard-shortcut = ctrl+alt+shift+g",
+    ] {
+        assert!(
+            Settings::from_text(text).is_err(),
+            "{text:?} should be refused"
+        );
+    }
+    let many = format!("clipboard-ignore = {}", vec!["a.exe"; 33].join(","));
+    assert!(Settings::from_text(&many).is_err());
 }

@@ -1,5 +1,5 @@
-//! This machine's settings (D-32, D-34): how its own screen edges cross, the switch hotkey and
-//! the kill switch.
+//! This machine's settings (D-32, D-34, D-36): how its own screen edges cross, the switch
+//! hotkey, the kill switch, and the clipboard.
 //!
 //! A text file `settings` in the config folder, one `name = value` per line, `#` for comments:
 //!
@@ -8,6 +8,9 @@
 //! edge = leftctrl                      # cross only while left Ctrl is held
 //! hotkey = leftctrl+leftalt+leftshift+g
 //! killswitch = leftctrl+leftalt+leftshift+k
+//! clipboard = manual                   # or auto: share on crossing
+//! clipboard-shortcut = leftctrl+leftalt+leftshift+c
+//! clipboard-ignore = keepass.exe, keepassxc.exe
 //! ```
 //!
 //! Keys are physical keys, named as in Linux's input codes (`leftctrl`, `a`, `f5`), or `key<n>`
@@ -29,6 +32,23 @@ pub const DEFAULT_HOTKEY: [u16; 4] = [29, 56, 42, 34];
 /// (D-34). Same hand shape as the hotkey, one key over.
 pub const DEFAULT_KILL_SWITCH: [u16; 4] = [29, 56, 42, 37];
 
+/// Left Ctrl + left Alt + left Shift + C: shares the clipboard of the machine the pointer is on
+/// (D-36).
+pub const DEFAULT_CLIPBOARD_SHORTCUT: [u16; 4] = [29, 56, 42, 46];
+
+/// Password managers whose copies never leave, even unmarked (D-36). A suggestion: the file can
+/// change it.
+pub const DEFAULT_CLIPBOARD_IGNORE: [&str; 4] = [
+    "keepass.exe",
+    "keepassxc.exe",
+    "1password.exe",
+    "bitwarden.exe",
+];
+
+/// Most apps in the ignore list, and the longest name.
+const MAX_IGNORED_APPS: usize = 32;
+const MAX_APP_NAME: usize = 260;
+
 /// Largest settings file read. A real one is a few hundred bytes.
 const MAX_SETTINGS_FILE: u64 = 64 * 1024;
 
@@ -40,6 +60,12 @@ pub struct Settings {
     pub hotkey: Vec<u16>,
     /// keys that end control and close the connection (used by the controlling machine)
     pub kill_switch: Vec<u16>,
+    /// share the clipboard on every crossing, not only when asked
+    pub clipboard_auto: bool,
+    /// keys that share the clipboard of the machine the pointer is on
+    pub clipboard_shortcut: Vec<u16>,
+    /// program file names whose copies never leave this machine
+    pub clipboard_ignore: Vec<String>,
 }
 
 impl Default for Settings {
@@ -48,6 +74,9 @@ impl Default for Settings {
             edge: Vec::new(),
             hotkey: DEFAULT_HOTKEY.to_vec(),
             kill_switch: DEFAULT_KILL_SWITCH.to_vec(),
+            clipboard_auto: false,
+            clipboard_shortcut: DEFAULT_CLIPBOARD_SHORTCUT.to_vec(),
+            clipboard_ignore: DEFAULT_CLIPBOARD_IGNORE.map(String::from).to_vec(),
         }
     }
 }
@@ -74,11 +103,25 @@ impl Settings {
                 "edge" => settings.edge = parse_edge(value).map_err(at)?,
                 "hotkey" => settings.hotkey = parse_keys(value).map_err(at)?,
                 "killswitch" => settings.kill_switch = parse_keys(value).map_err(at)?,
+                "clipboard" => settings.clipboard_auto = parse_clipboard_mode(value).map_err(at)?,
+                "clipboard-shortcut" => {
+                    settings.clipboard_shortcut = parse_keys(value).map_err(at)?
+                }
+                "clipboard-ignore" => settings.clipboard_ignore = parse_apps(value).map_err(at)?,
                 other => return Err(at(format!("unknown setting `{other}`"))),
             }
         }
-        check_shortcuts(&settings.hotkey, &settings.kill_switch)?;
+        settings.check_shortcuts()?;
         Ok(settings)
+    }
+
+    /// No shortcut may sit inside another (see `check_shortcuts`).
+    pub fn check_shortcuts(&self) -> Result<(), String> {
+        check_shortcuts(&[
+            ("hotkey", &self.hotkey),
+            ("kill switch", &self.kill_switch),
+            ("clipboard shortcut", &self.clipboard_shortcut),
+        ])
     }
 
     pub fn to_text(&self) -> String {
@@ -94,10 +137,20 @@ impl Settings {
              hotkey = {}\n\
              \n\
              # Ends control at once and closes the connection, when this machine controls another.\n\
-             killswitch = {}\n",
+             killswitch = {}\n\
+             \n\
+             # manual: share the clipboard with the shortcut or `send`; auto: also on every crossing.\n\
+             clipboard = {}\n\
+             # Shares the clipboard of the machine the pointer is on, when this machine controls.\n\
+             clipboard-shortcut = {}\n\
+             # Programs (file names, comma-separated) whose copies never leave this machine.\n\
+             clipboard-ignore = {}\n",
             edge_text(&self.edge),
             key_names(&self.hotkey),
-            key_names(&self.kill_switch)
+            key_names(&self.kill_switch),
+            if self.clipboard_auto { "auto" } else { "manual" },
+            key_names(&self.clipboard_shortcut),
+            self.clipboard_ignore.join(", ")
         )
     }
 }
@@ -170,18 +223,52 @@ pub fn check_keys(keys: &[u16]) -> Result<(), String> {
     Ok(())
 }
 
-/// The hotkey and the kill switch must not overlap: if one's keys were all inside the other's,
-/// pressing the bigger one would fire the smaller one on the way.
-pub fn check_shortcuts(hotkey: &[u16], kill_switch: &[u16]) -> Result<(), String> {
+/// No two shortcuts may overlap: if one's keys were all inside the other's, pressing the bigger
+/// one would fire the smaller one on the way.
+pub fn check_shortcuts(shortcuts: &[(&str, &[u16])]) -> Result<(), String> {
     let inside = |a: &[u16], b: &[u16]| a.iter().all(|key| b.contains(key));
-    if inside(hotkey, kill_switch) || inside(kill_switch, hotkey) {
-        return Err(format!(
-            "the hotkey ({}) and the kill switch ({}) must differ by at least one key each",
-            key_names(hotkey),
-            key_names(kill_switch)
-        ));
+    for (i, (name_a, a)) in shortcuts.iter().enumerate() {
+        for (name_b, b) in &shortcuts[i + 1..] {
+            if inside(a, b) || inside(b, a) {
+                return Err(format!(
+                    "the {name_a} ({}) and the {name_b} ({}) must differ by at least one key each",
+                    key_names(a),
+                    key_names(b)
+                ));
+            }
+        }
     }
     Ok(())
+}
+
+/// `manual` (false) or `auto` (true).
+pub fn parse_clipboard_mode(text: &str) -> Result<bool, String> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "manual" => Ok(false),
+        "auto" => Ok(true),
+        other => Err(format!("clipboard is `manual` or `auto`, not `{other}`")),
+    }
+}
+
+/// Program file names, comma-separated, e.g. `keepass.exe, keepassxc`. Empty means none.
+pub fn parse_apps(text: &str) -> Result<Vec<String>, String> {
+    let apps: Vec<String> = text
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(String::from)
+        .collect();
+    if apps.len() > MAX_IGNORED_APPS {
+        return Err(format!("at most {MAX_IGNORED_APPS} programs"));
+    }
+    for app in &apps {
+        if app.len() > MAX_APP_NAME || app.contains(['/', '\\']) {
+            return Err(format!(
+                "`{app}` should be a program's file name, without a folder"
+            ));
+        }
+    }
+    Ok(apps)
 }
 
 pub fn edge_text(keys: &[u16]) -> String {

@@ -407,6 +407,7 @@ name = "gremlan-clipboard"
 version = "0.1.0"
 dependencies = [
  "gremlan-proto",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

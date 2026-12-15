@@ -9,6 +9,11 @@ use std::time::{Duration, Instant};
 
 use gremlan_proto::{Control, NoClipboard, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_CHUNK};
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{testing as windows_testing, WindowsClipboard};
+
 /// Least time between two clipboard texts taken from one sender. Faster ones are dropped, so a
 /// device can't keep overwriting the clipboard while someone is trying to paste.
 pub const MIN_GAP: Duration = Duration::from_millis(200);

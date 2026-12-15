@@ -41,6 +41,14 @@ Each row names the test that proves it, or "planned".
 | T10 | Key file or trust store read or changed by another local user | File permissions: owner-only on Linux, user profile on Windows | planned |
 | T11 | Captured keys leak on the PC: the PC sends keystrokes (passwords) to the wrong machine | Input only flows to a device the user crossed to, over its pinned channel | covered by T1/T2 |
 | T12 | Software on the PC injects input to drive the laptop | Injected events are never forwarded (`input-capture/src/windows.rs`) | manual (needs a person) |
+| T13 | A paired device reads a clipboard it shouldn't (passwords) | Each machine sends its clipboard only to a device it allowed `clipboard-out`, never while locked; the laptop answers a request only from the device its user granted input this session. A copy marked secret by a password manager, or from a program in `clipboard-ignore`, never leaves (D-36) | `a_pc_without_clipboard_out_cannot_read_it_even_while_in_control`, `a_pc_without_the_input_grant_cannot_ask_for_the_clipboard`, `a_locked_laptop_neither_gives_nor_takes_its_clipboard`, `a_secret_or_ignored_apps_clipboard_is_never_sent`, `the_pcs_clipboard_goes_only_to_a_laptop_with_clipboard_out_and_never_if_secret`, Windows marks: `gremlan-clipboard/tests/windows.rs` (run by hand) |
+| T14 | A paired device fills a clipboard it shouldn't, hoping the user pastes a command | Each machine writes only from a device it allowed `clipboard-in`, never while locked. Text only, at most 60,000 bytes, valid UTF-8, at most one text per 200 ms; a broken sequence ends the session | `a_pc_without_clipboard_in_cannot_write_it`, `laptop_text_is_refused_without_clipboard_in`, `broken_clipboard_pieces_end_the_session`, `gremlan-clipboard/tests/rules.rs` |
+
+**Clipboard limits, stated plainly.** Secret marks are a courtesy: a password manager that sets
+none of them is caught only by the ignore list, and on the laptop the copying program's name is
+not known (Wayland doesn't say), so there the marks are the only filter. A device with
+`clipboard-in` can still put a convincing command on your clipboard; you allowed it, and gremLAN
+prints a line each time it happens. Allow `clipboard-in` only to machines you control.
 
 ## Rules for the trust layer (from the Puku review)
 These are requirements for task 4, each with the finding that produced it.

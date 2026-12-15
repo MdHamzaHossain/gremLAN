@@ -18,4 +18,4 @@ pub use error::CaptureError;
 #[cfg(windows)]
 pub use record::record_keys;
 #[cfg(windows)]
-pub use windows::WindowsCapture;
+pub use windows::{Action, WindowsCapture};

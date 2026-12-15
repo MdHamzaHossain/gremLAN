@@ -31,6 +31,17 @@ Idea only, from its documentation, not its code.
   let each machine choose any keys for its own edges, or none (`input-capture/src/crossing.rs`,
   `src/settings.rs`).
 
+## CopyQ (GPL-3.0-or-later) - https://copyq.readthedocs.io/en/stable/security.html
+Idea only, from its documentation, not its code.
+- A copy carrying `Clipboard Viewer Ignore`, `ExcludeClipboardContentFromMonitorProcessing` or
+  `CanIncludeInClipboardHistory` = 0 is a password manager's secret: leave it alone. We never send
+  such a copy to another machine (`gremlan-clipboard/src/windows.rs`).
+
+## Microsoft documentation
+- "Cloud Clipboard and Clipboard History Formats" -
+  https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats: what the three
+  registered marks mean and their values (`gremlan-clipboard/src/windows.rs`).
+
 ## Security research
 - "Trojan Source" (Nicholas Boucher and Ross Anderson, 2021, CVE-2021-42574) -
   https://trojansource.codes: Unicode direction overrides can make text display differently from

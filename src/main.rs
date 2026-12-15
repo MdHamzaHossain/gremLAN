@@ -28,9 +28,15 @@ Usage:
                                                    connected
   gremlan settings killswitch <keys>|record        the kill switch: input back here, connection
                                                    closed, gremlan control exits
+  gremlan settings clipboard manual|auto           auto also shares the clipboard on crossing
+  gremlan settings clipboard-shortcut <keys>|record
+                                                   shares the clipboard of the machine the
+                                                   pointer is on
+  gremlan settings clipboard-ignore <a.exe, b.exe> programs whose copies never leave
   (record: press the keys and let go; Windows only. Keys look like leftctrl+leftshift.)
 
---edge and --hotkey change the setting for one run only.
+--edge and --hotkey change the setting for one run only. While gremlan control runs, type
+`send` (the PC's clipboard to the laptop) or `get` (the laptop's to the PC).
 
 Ctrl+Alt+Shift+G always brings input back to the PC.";
 
@@ -255,8 +261,22 @@ fn settings_command(args: &[String]) -> Result<(), String> {
     let mut current = settings::load(&dir)?;
     match args {
         [] => {}
+        [name, mode] if name == "clipboard" => {
+            current.clipboard_auto = settings::parse_clipboard_mode(mode)?;
+            settings::save(&dir, &current)?;
+            println!("Saved.");
+        }
+        [name, apps @ ..] if name == "clipboard-ignore" => {
+            current.clipboard_ignore = settings::parse_apps(&apps.join(" "))?;
+            settings::save(&dir, &current)?;
+            println!("Saved.");
+        }
         [name, rest @ ..]
-            if rest.len() <= 1 && matches!(name.as_str(), "edge" | "hotkey" | "killswitch") =>
+            if rest.len() <= 1
+                && matches!(
+                    name.as_str(),
+                    "edge" | "hotkey" | "killswitch" | "clipboard-shortcut"
+                ) =>
         {
             let value = rest.first().map(String::as_str);
             let keys = match value {
@@ -267,9 +287,10 @@ fn settings_command(args: &[String]) -> Result<(), String> {
             match name.as_str() {
                 "edge" => current.edge = keys,
                 "hotkey" => current.hotkey = keys,
-                _ => current.kill_switch = keys,
+                "killswitch" => current.kill_switch = keys,
+                _ => current.clipboard_shortcut = keys,
             }
-            settings::check_shortcuts(&current.hotkey, &current.kill_switch)?;
+            current.check_shortcuts()?;
             settings::save(&dir, &current)?;
             println!("Saved.");
         }
@@ -287,6 +308,22 @@ fn settings_command(args: &[String]) -> Result<(), String> {
     println!(
         "  killswitch = {}  (ends control and disconnects; used when this machine controls)",
         settings::key_names(&current.kill_switch)
+    );
+    println!(
+        "  clipboard = {}  (auto also shares it on every crossing)",
+        if current.clipboard_auto {
+            "auto"
+        } else {
+            "manual"
+        }
+    );
+    println!(
+        "  clipboard-shortcut = {}  (shares the clipboard of the machine the pointer is on)",
+        settings::key_names(&current.clipboard_shortcut)
+    );
+    println!(
+        "  clipboard-ignore = {}  (copies from these programs never leave)",
+        current.clipboard_ignore.join(", ")
     );
     Ok(())
 }
@@ -465,13 +502,14 @@ fn control(args: &[String]) -> Result<(), String> {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use gremlan::controller::{self, KEEP_ALIVE};
-    use gremlan_proto::{Control, Edge, Message};
+    use gremlan::controller::{self, FromLaptop, LaptopMessages, KEEP_ALIVE};
+    use gremlan_clipboard::{describe, WindowsClipboard};
+    use gremlan_proto::{Control, Edge, Event, Message};
     use input_capture::crossing::{HoldKeys, Rect};
     use input_capture::hotkey::Hotkey;
-    use input_capture::WindowsCapture;
+    use input_capture::{Action, WindowsCapture};
 
-    let options = parse(args)?;
+    let mut options = parse(args)?;
     let edge = match options.side.as_str() {
         "right" => Edge::Right,
         "left" => Edge::Left,
@@ -490,10 +528,13 @@ fn control(args: &[String]) -> Result<(), String> {
     let dir = config::config_dir()?;
     let key = config::load_or_create_key(&dir)?;
     let store = config::load_store(&dir)?;
-    let saved = settings::load(&dir)?;
-    let exit_keys = options.edge.unwrap_or(saved.edge);
-    let hotkey_keys = options.hotkey.unwrap_or(saved.hotkey);
-    settings::check_shortcuts(&hotkey_keys, &saved.kill_switch)?;
+    let mut saved = settings::load(&dir)?;
+    if let Some(keys) = options.hotkey.take() {
+        saved.hotkey = keys;
+    }
+    saved.check_shortcuts()?;
+    let exit_keys = options.edge.take().unwrap_or_else(|| saved.edge.clone());
+    let hotkey_keys = saved.hotkey.clone();
     let address = resolve(host, options.port)?;
 
     println!("Asking {address} for control; answer on the laptop...");
@@ -504,14 +545,22 @@ fn control(args: &[String]) -> Result<(), String> {
          to the laptop: the {} edge, {}\n  \
          back: the laptop's edge, {} (its own setting)\n  \
          either way: {}\n  \
-         kill switch (end and disconnect): {}",
+         kill switch (end and disconnect): {}\n  \
+         clipboard: {} (shares the clipboard of the machine the pointer is on), \
+         or type `send` / `get` here{}",
         granted.laptop_name,
         granted.seconds / 60,
         options.side,
         edge_rule(&exit_keys),
         edge_rule(&granted.edge_keys),
         settings::key_names(&hotkey_keys),
-        settings::key_names(&saved.kill_switch)
+        settings::key_names(&saved.kill_switch),
+        settings::key_names(&saved.clipboard_shortcut),
+        if saved.clipboard_auto {
+            "; also on every crossing"
+        } else {
+            ""
+        }
     );
 
     let remote = Rect {
@@ -522,28 +571,72 @@ fn control(args: &[String]) -> Result<(), String> {
     };
     let hotkey = Hotkey::new(&hotkey_keys).ok_or("invalid hotkey")?;
     let kill = Hotkey::new(&saved.kill_switch).ok_or("invalid kill switch")?;
+    let clipboard_keys =
+        Hotkey::new(&saved.clipboard_shortcut).ok_or("invalid clipboard shortcut")?;
     let hold = HoldKeys {
         exit: exit_keys,
         back: granted.edge_keys,
     };
-    let capture =
-        WindowsCapture::start(remote, edge, hotkey, kill, hold).map_err(|e| e.to_string())?;
+    let capture = WindowsCapture::start(remote, edge, hotkey, kill, clipboard_keys, hold)
+        .map_err(|e| e.to_string())?;
 
     let ended = Arc::new(AtomicBool::new(false));
+    let laptop = granted.laptop;
+    let laptop_name = granted.laptop_name.clone();
     let mut reader = granted.reader;
     let mut writer = granted.writer;
     std::thread::spawn({
         let ended = Arc::clone(&ended);
+        let store = store.clone();
+        let name = laptop_name.clone();
         move || {
-            loop {
-                match reader.receive().map(|bytes| Message::decode(&bytes)) {
-                    Ok(Ok(Message::Control(Control::Ended))) | Err(_) => break,
-                    Ok(_) => {}
+            let mut messages = LaptopMessages::new(laptop);
+            let mut clipboard = WindowsClipboard;
+            while let Ok(bytes) = reader.receive() {
+                match messages.on_message(&bytes, &store, Some(&mut clipboard)) {
+                    Ok(FromLaptop::Ended) => break,
+                    Ok(FromLaptop::Clipboard(n)) => println!("Clipboard from {name}: {n} bytes"),
+                    Ok(FromLaptop::Refused(reason)) => {
+                        println!("Clipboard from {name} not used: {}", describe(reason))
+                    }
+                    Ok(FromLaptop::NoClipboard(reason)) => {
+                        println!("No clipboard from {name}: {}", describe(reason))
+                    }
+                    Ok(FromLaptop::Nothing) => {}
+                    Err(error) => {
+                        eprintln!("{name} broke the protocol ({error}); disconnecting");
+                        break;
+                    }
                 }
             }
             ended.store(true, Ordering::SeqCst);
         }
     });
+
+    // `send` and `get` typed in this terminal.
+    let (typed_tx, typed) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines().map_while(Result::ok) {
+            if typed_tx.send(line.trim().to_ascii_lowercase()).is_err() {
+                break;
+            }
+        }
+    });
+    let mut pc_clipboard = WindowsClipboard;
+    // The PC's clipboard as messages for the laptop, or nothing (and why, printed).
+    let mut clipboard_out = |quiet_if_empty: bool| -> Vec<Message> {
+        match controller::clipboard_for(&laptop, &store, &mut pc_clipboard, &saved.clipboard_ignore)
+        {
+            Ok(pieces) => pieces.into_iter().map(Message::Control).collect(),
+            Err(reason) => {
+                let quiet = quiet_if_empty && reason == gremlan_proto::NoClipboard::Empty;
+                if !quiet {
+                    println!("Clipboard not sent: {}", describe(reason));
+                }
+                Vec::new()
+            }
+        }
+    };
 
     let send = |writer: &mut gremlan_trust::ChannelWriter<std::net::TcpStream>,
                 message: Message| {
@@ -565,15 +658,47 @@ fn control(args: &[String]) -> Result<(), String> {
             }
             break "kill switch pressed; the connection is closed and the laptop must allow again";
         }
-        let message = match capture.events().recv_timeout(Duration::from_millis(100)) {
-            Ok(event) => Message::Input(event),
-            Err(RecvTimeoutError::Timeout) if last_sent.elapsed() >= KEEP_ALIVE => {
-                Message::Control(Control::KeepAlive)
+        let mut messages = Vec::new();
+        for action in capture.actions().try_iter() {
+            match action {
+                Action::ShareClipboard { on_remote: true } => {
+                    messages.push(Message::Control(Control::ClipboardRequest))
+                }
+                Action::ShareClipboard { on_remote: false } => {
+                    messages.extend(clipboard_out(false))
+                }
             }
-            Err(RecvTimeoutError::Timeout) => continue,
+        }
+        for line in typed.try_iter() {
+            match line.as_str() {
+                "send" => messages.extend(clipboard_out(false)),
+                "get" => messages.push(Message::Control(Control::ClipboardRequest)),
+                "" => {}
+                other => println!("unknown command `{other}`: type `send` or `get`"),
+            }
+        }
+        match capture.events().recv_timeout(Duration::from_millis(50)) {
+            Ok(event) => {
+                // Auto mode: the PC's clipboard goes ahead of the pointer, so it is there to
+                // paste the moment the pointer arrives.
+                if saved.clipboard_auto && matches!(event, Event::Enter { .. }) {
+                    messages.extend(clipboard_out(true));
+                }
+                messages.push(Message::Input(event));
+            }
+            Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break "capture stopped",
-        };
-        if send(&mut writer, message).is_err() {
+        }
+        if messages.is_empty() && last_sent.elapsed() >= KEEP_ALIVE {
+            messages.push(Message::Control(Control::KeepAlive));
+        }
+        if messages.is_empty() {
+            continue;
+        }
+        if messages
+            .into_iter()
+            .any(|message| send(&mut writer, message).is_err())
+        {
             break "the connection to the laptop failed";
         }
         last_sent = Instant::now();
