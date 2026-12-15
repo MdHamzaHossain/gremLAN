@@ -3,8 +3,10 @@
 //! other way for a background program to use the clipboard. Proven by the probe in
 //! docs/TEST_MATRIX.md.
 //!
-//! Setting up asks the user once, in GNOME's own dialog. The portal can return a restore token
-//! so later starts skip the dialog; the caller saves it privately and passes it back.
+//! Setting up asks the user in GNOME's own dialog. The portal can return a restore token so
+//! later starts skip the dialog; the caller saves it privately and passes it back. A program
+//! that isn't a Flatpak has no app ID unless it registers one (`org.freedesktop.host.portal.
+//! Registry`, before any other portal call); `app_id` does that.
 //!
 //! A thread (`serve`) answers paste requests for text this machine offered, and follows who
 //! owns the clipboard and what formats they offer. `read` uses that to skip secret copies
@@ -29,6 +31,7 @@ const DEST: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 const REMOTE_DESKTOP: &str = "org.freedesktop.portal.RemoteDesktop";
 const CLIPBOARD: &str = "org.freedesktop.portal.Clipboard";
+const REGISTRY: &str = "org.freedesktop.host.portal.Registry";
 
 /// How long the other program may take to hand over (or take) the text.
 const READ_LIMIT: Duration = Duration::from_secs(2);
@@ -60,13 +63,15 @@ struct Offer {
 pub struct Started {
     pub clipboard: PortalClipboard,
     pub restore_token: Option<String>,
+    /// why `app_id` could not be registered, if it couldn't
+    pub not_registered: Option<String>,
 }
 
 impl PortalClipboard {
     /// Set up the session. Without a valid `restore_token` this waits for the user to answer
-    /// GNOME's dialog.
-    pub fn start(restore_token: Option<&str>) -> Result<Started, String> {
-        block_on(start(restore_token)).map_err(|e| format!("clipboard portal: {e}"))
+    /// GNOME's dialog. `app_id`, if given, is registered first (see the module notes).
+    pub fn start(restore_token: Option<&str>, app_id: Option<&str>) -> Result<Started, String> {
+        block_on(start(restore_token, app_id)).map_err(|e| format!("clipboard portal: {e}"))
     }
 
     /// The bytes of `format`, at most one more than the clipboard limit.
@@ -180,8 +185,17 @@ async fn answer(
     }
 }
 
-async fn start(restore_token: Option<&str>) -> zbus::Result<Started> {
+async fn start(restore_token: Option<&str>, app_id: Option<&str>) -> zbus::Result<Started> {
     let connection = Connection::session().await?;
+    // Must come before any other portal call on this connection.
+    let mut not_registered = None;
+    if let Some(app_id) = app_id {
+        let registry = Proxy::new(&connection, DEST, PATH, REGISTRY).await?;
+        let none: HashMap<&str, Variant<'_>> = HashMap::new();
+        if let Err(error) = registry.call::<_, _, ()>("Register", &(app_id, none)).await {
+            not_registered = Some(error.to_string());
+        }
+    }
     let remote = Proxy::new(&connection, DEST, PATH, REMOTE_DESKTOP).await?;
     let clipboard = Proxy::new(&connection, DEST, PATH, CLIPBOARD).await?;
 
@@ -262,6 +276,7 @@ async fn start(restore_token: Option<&str>) -> zbus::Result<Started> {
             _connection: connection,
         },
         restore_token,
+        not_registered,
     })
 }
 

@@ -533,6 +533,11 @@ fn receive(args: &[String]) -> Result<(), String> {
     receiver.serve(listener).map_err(|e| e.to_string())
 }
 
+/// The app ID gremLAN registers with the desktop portal. It must match a `<APP_ID>.desktop`
+/// file. Provisional (D-38): no project domain or repository exists yet.
+#[cfg(target_os = "linux")]
+const APP_ID: &str = "io.github.mdhamzahossain.gremlan";
+
 /// The clipboard portal, if a paired device may use this clipboard (D-36). The first time,
 /// GNOME asks in a dialog; the token it gives back is saved privately so it doesn't ask again.
 /// Failing here only turns the clipboard off: input still works.
@@ -556,11 +561,19 @@ fn start_clipboard(
     if token.is_none() {
         println!("Clipboard: allow gremLAN in the dialog on this screen (asked once).");
     }
-    match PortalClipboard::start(token.as_deref().map(str::trim)) {
+    match PortalClipboard::start(token.as_deref().map(str::trim), Some(APP_ID)) {
         Ok(started) => {
-            if let Some(token) = started.restore_token {
-                if let Err(error) = files::save_private_text(&path, &token) {
-                    eprintln!("(could not save the clipboard permission: {error})");
+            if let Some(reason) = started.not_registered {
+                eprintln!("(could not register as {APP_ID}: {reason})");
+            }
+            match started.restore_token {
+                Some(token) => {
+                    if let Err(error) = files::save_private_text(&path, &token) {
+                        eprintln!("(could not save the clipboard permission: {error})");
+                    }
+                }
+                None => {
+                    eprintln!("(GNOME gave no permission to keep, so it will ask again next start)")
                 }
             }
             println!("Clipboard: shared with the devices allowed it.");
