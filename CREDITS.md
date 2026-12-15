@@ -24,3 +24,9 @@ gremLAN is original code. These projects shaped it; each idea is listed with whe
 Ideas only, never code (D-3).
 - Parking the cursor at the screen centre while another machine has the input, and reading moves
   as offsets from it (`input-capture`, Windows).
+
+## Security research
+- "Trojan Source" (Nicholas Boucher and Ross Anderson, 2021, CVE-2021-42574) -
+  https://trojansource.codes: Unicode direction overrides can make text display differently from
+  what it is. We refuse them, and other invisible layout characters, in device names
+  (`gremlan-trust/src/store.rs`).

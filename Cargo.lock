@@ -335,6 +335,7 @@ version = "0.1.0"
 name = "gremlan-trust"
 version = "0.1.0"
 dependencies = [
+ "gremlan-proto",
  "snow",
 ]
 

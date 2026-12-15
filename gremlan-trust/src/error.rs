@@ -44,3 +44,25 @@ impl From<snow::Error> for ChannelError {
         Self::Crypto(error.to_string())
     }
 }
+
+/// Why the paired-device list was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreError {
+    /// a line of the stored list is malformed; the whole list is refused
+    BadLine { line: usize, reason: String },
+    /// a device name that can't be shown safely
+    BadName(String),
+}
+
+impl Display for StoreError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BadLine { line, reason } => {
+                write!(f, "paired-device list, line {line}: `{reason}`")
+            }
+            Self::BadName(reason) => write!(f, "invalid device name: `{reason}`"),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {}
