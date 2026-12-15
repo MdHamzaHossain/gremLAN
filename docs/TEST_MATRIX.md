@@ -24,7 +24,7 @@ their results up to that date; its "not yet tried" cells won't be run. v1 is tes
 | Input: edge needs held keys (`gremlan settings edge`), each side its own | not yet tried | not yet tried | unit and local-TCP tests only |
 | Input: expired grant stops input | not yet tried | not yet tried | |
 | Pairing and pinned keys | tested 2026-12-15: same code on both screens; each saved the other's key; T490s allows the PC input, the PC allows the T490s nothing; both lists `0600`/owner-only | not yet tried | port 4250: Fedora's FedoraWorkstation zone allows TCP 1025-65535 |
-| Capability refused by receiver | not yet tried | not yet tried | |
+| Capability refused by receiver | tested 2026-12-16: the PC (no folder access given to the laptop) refused ls, download, upload, mkdir and delete as not allowed (self-test program); earlier: a clipboard-only device refused control | not yet tried | the laptop refusing a read-only PC's change is untried |
 | Clipboard portal on the laptop (probe, not gremLAN itself) | tested 2026-12-16, GNOME 50.6: RemoteDesktop v2 session with no devices (`types 0`) + Clipboard v1; after Hamza allowed the dialog: read (32 bytes), write (pasted "gremLAN portal probe"), new copy noticed (`SelectionOwnerChanged`, not owner) | — | probe removed afterwards |
 | Clipboard text: shortcut both ways, `send`/`get` on the PC | tested 2026-12-16 PC -> T490s (re-paired with clipboard both ways, GNOME dialog allowed) | — | |
 | Clipboard `send` on the laptop | tested 2026-12-16 after the fix in `09e94a2` (failed before: os error 11, non-blocking pipe) | — | |
@@ -47,7 +47,7 @@ their results up to that date; its "not yet tried" cells won't be run. v1 is tes
 | Shared folder: longest names and paths (255-byte Bangla name, deep path); one byte more refused before sending | tested 2026-12-16 PC -> laptop (round trip intact; 256 bytes and a 1039-byte path refused on the PC) | tested 2026-12-16 (stored on ext4) | automated: a Windows path over 260 characters works |
 | Shared folder: `cancel` mid-transfer leaves nothing | tested 2026-12-16 PC -> laptop: cancelled `upload --replace` left the old file (same hash, no version 2), cancelled download left no file | tested 2026-12-16: no `.gremlan-` temp files | |
 | Shared folder speed over the LAN | tested 2026-12-16: 200 MB up 17.8 s, down 17.2 s (about 11 MB/s) | tested 2026-12-16 | loopback: 59 MB/s up, 83 MB/s down; the LAN link sets the pace |
-| Manual connect by IP | not yet tried | not yet tried | |
+| Manual connect by IP | tested 2026-12-15 and after: every real run used `gremlan pair <ip>` and `gremlan control <ip>` (192.168.1.13); there is no discovery, so it is the only way to connect | tested (serving) | a blocked discovery can't matter: none exists in v1 |
 
 Conditions still to cover: Wi-Fi client isolation, blocked multicast, elevated windows and lock
 screen on the PC, keyboard layouts (including Bangla), sleep and resume.
