@@ -25,10 +25,10 @@ and every security rule has been broken on purpose once to see a test fail.
 | Kill switch (Ctrl+Alt+Shift+K): input back at once, connection closed, the laptop must allow again | Built; tested PC -> T490s |
 | Each machine chooses its own edges: cross on touch, or only while chosen keys are held; hotkey changeable (`gremlan settings`) | Built, unit-tested; not yet run between machines |
 | Pairing by a 6-digit code compared on both screens; device keys pinned | Built, tested over local TCP |
-| Per-device permissions (input, clipboard, files, each separate) and a time-limited input grant | Built, tested |
+| Per-device permissions (input, clipboard each way, shared folder read or modify, each separate) and a time-limited input grant | Built, tested |
 | "Controlled by <device>" shown on the laptop; no input while it is locked | Built; lock state and notification checked on the T490s |
 | Shared clipboard (text, manual hotkey, automatic opt-in) | Works PC <-> laptop (shortcut both ways, `send`/`get`); auto mode not yet tried. On GNOME the laptop asks permission each time `receive` starts |
-| Send files and browse a shared folder | Planned |
+| One shared folder per machine: browse, download, and (with modify) upload, replace, delete; changes logged with version numbers | Built; automated tests pass; not yet tried between the machines |
 | Connect by IP address when discovery is blocked | Planned |
 
 ## Use it (first real run in progress)
@@ -93,6 +93,8 @@ gremlan-proto/     the wire format: input events and control messages, strictly 
 input-capture/     Windows: low-level hooks, edge crossing, hotkey, key ownership
 input-injection/   Linux: a uinput virtual device; blocks Magic SysRq and power keys
 gremlan-trust/     Noise channel, device keys, paired-device list, the input gate, private files
+gremlan-clipboard/ clipboard rules, Windows clipboard, Linux clipboard portal
+gremlan-files/     the shared folder: serving it, using another machine's, the change log
 src/               pairing, the laptop receiver, the PC side, GNOME lock state (D-Bus)
 docs/              threat model, test matrix, style reference
 ```

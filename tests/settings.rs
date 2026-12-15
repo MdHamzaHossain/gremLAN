@@ -211,3 +211,31 @@ fn an_ignored_app_name_that_would_change_the_file_is_refused() {
     };
     assert_eq!(Settings::from_text(&ok.to_text()).unwrap(), ok);
 }
+
+/// D-44: the shared folder is a setting, `none` by default; a path the file can't hold is
+/// refused rather than read back as something else.
+#[test]
+fn the_shared_folder_setting_reads_back_and_refuses_what_the_file_cant_hold() {
+    assert_eq!(Settings::default().share, None);
+    let shared = if cfg!(windows) {
+        r"D:\Shared Stuff\ক্লাস"
+    } else {
+        "/home/me/Shared Stuff/ক্লাস"
+    };
+    let with_share = Settings {
+        share: Some(settings::parse_share(shared).unwrap().unwrap()),
+        ..Settings::default()
+    };
+    assert_eq!(
+        Settings::from_text(&with_share.to_text()).unwrap(),
+        with_share
+    );
+    assert_eq!(settings::parse_share("none").unwrap(), None);
+    for bad in ["relative/folder", "/a#b", "/a\nb", "C:relative"] {
+        assert!(settings::parse_share(bad).is_err(), "{bad:?}");
+    }
+    assert!(Settings::from_text("share = none\n")
+        .unwrap()
+        .share
+        .is_none());
+}

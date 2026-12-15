@@ -4,7 +4,7 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use gremlan::pairing::{self, PairingQuestions};
+use gremlan::pairing::{self, FolderAccess, PairingQuestions};
 use gremlan_trust::{Capability, DeviceKey, PublicKey, TrustStore};
 
 /// Answers fixed in advance; records the codes it was shown.
@@ -13,6 +13,7 @@ struct Answers {
     allow_input: bool,
     clipboard_in: bool,
     clipboard_out: bool,
+    folder: FolderAccess,
     shown: Arc<Mutex<Vec<(String, String)>>>,
 }
 
@@ -23,6 +24,7 @@ impl Answers {
             allow_input,
             clipboard_in: false,
             clipboard_out: false,
+            folder: FolderAccess::None,
             shown: Arc::default(),
         }
     }
@@ -30,6 +32,11 @@ impl Answers {
     fn clipboard(mut self, clipboard_in: bool, clipboard_out: bool) -> Self {
         self.clipboard_in = clipboard_in;
         self.clipboard_out = clipboard_out;
+        self
+    }
+
+    fn folder(mut self, folder: FolderAccess) -> Self {
+        self.folder = folder;
         self
     }
 }
@@ -47,6 +54,9 @@ impl PairingQuestions for Answers {
     }
     fn allow_clipboard_in(&self, _their_name: &str) -> bool {
         self.clipboard_in
+    }
+    fn folder_access(&self, _their_name: &str) -> FolderAccess {
+        self.folder
     }
     fn allow_clipboard_out(&self, _their_name: &str) -> bool {
         self.clipboard_out
@@ -219,4 +229,24 @@ fn saying_no_to_the_clipboard_saves_no_clipboard_permission() {
     let laptop_store = &outcome.laptop_store;
     assert!(!laptop_store.allows(&outcome.pc_key, Capability::ClipboardIn));
     assert!(!laptop_store.allows(&outcome.pc_key, Capability::ClipboardOut));
+}
+
+/// D-44: each side decides access to its own shared folder: none, read or modify.
+#[test]
+fn each_side_chooses_access_to_its_own_shared_folder() {
+    let laptop = Answers::new(true, true).folder(FolderAccess::Modify);
+    let pc = Answers::new(true, true).folder(FolderAccess::Read);
+    let outcome = pair(laptop, pc, "PC");
+    let (laptop_store, pc_key) = (&outcome.laptop_store, &outcome.pc_key);
+    assert!(laptop_store.allows(pc_key, Capability::FolderModify));
+    let (pc_store, laptop_key) = (&outcome.pc_store, &outcome.laptop_key);
+    assert!(pc_store.allows(laptop_key, Capability::FolderRead));
+    assert!(!pc_store.allows(laptop_key, Capability::FolderModify));
+    let none = pair(Answers::new(true, true), Answers::new(true, true), "PC");
+    assert!(!none
+        .laptop_store
+        .allows(&none.pc_key, Capability::FolderRead));
+    assert!(!none
+        .pc_store
+        .allows(&none.laptop_key, Capability::FolderRead));
 }

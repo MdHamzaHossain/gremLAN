@@ -66,6 +66,8 @@ pub struct Settings {
     pub clipboard_shortcut: Vec<u16>,
     /// program file names whose copies never leave this machine
     pub clipboard_ignore: Vec<String>,
+    /// the one folder this machine shares (D-44); `None` shares nothing
+    pub share: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -77,6 +79,7 @@ impl Default for Settings {
             clipboard_auto: false,
             clipboard_shortcut: DEFAULT_CLIPBOARD_SHORTCUT.to_vec(),
             clipboard_ignore: DEFAULT_CLIPBOARD_IGNORE.map(String::from).to_vec(),
+            share: None,
         }
     }
 }
@@ -108,6 +111,7 @@ impl Settings {
                     settings.clipboard_shortcut = parse_keys(value).map_err(at)?
                 }
                 "clipboard-ignore" => settings.clipboard_ignore = parse_apps(value).map_err(at)?,
+                "share" => settings.share = parse_share(value).map_err(at)?,
                 other => return Err(at(format!("unknown setting `{other}`"))),
             }
         }
@@ -144,15 +148,47 @@ impl Settings {
              # Shares the clipboard of the machine the pointer is on, when this machine controls.\n\
              clipboard-shortcut = {}\n\
              # Programs (file names, comma-separated) whose copies never leave this machine.\n\
-             clipboard-ignore = {}\n",
+             clipboard-ignore = {}\n\
+             \n\
+             # The one folder paired devices may use, by the access each was given; none shares\n\
+             # nothing.\n\
+             share = {}\n",
             edge_text(&self.edge),
             key_names(&self.hotkey),
             key_names(&self.kill_switch),
             if self.clipboard_auto { "auto" } else { "manual" },
             key_names(&self.clipboard_shortcut),
-            self.clipboard_ignore.join(", ")
+            self.clipboard_ignore.join(", "),
+            share_text(&self.share)
         )
     }
+}
+
+/// `none`, or the shared folder's path.
+pub fn share_text(share: &Option<PathBuf>) -> String {
+    share
+        .as_ref()
+        .map_or_else(|| "none".to_owned(), |path| path.display().to_string())
+}
+
+/// The `share` setting: `none`, or a full path to a folder. A path this file can't hold (`#`
+/// starts a comment, a line break ends the line, spaces at either end are trimmed) is refused,
+/// never read back as a different folder. Whether the folder exists is checked when sharing
+/// starts.
+pub fn parse_share(text: &str) -> Result<Option<PathBuf>, String> {
+    if text == "none" {
+        return Ok(None);
+    }
+    if text.contains('#') || text.chars().any(char::is_control) || text.trim() != text {
+        return Err(format!(
+            "{text:?} has a character a settings file can't hold; rename the folder"
+        ));
+    }
+    let path = PathBuf::from(text);
+    if !path.is_absolute() {
+        return Err(format!("give the shared folder's full path, not `{text}`"));
+    }
+    Ok(Some(path))
 }
 
 pub fn settings_path(dir: &Path) -> PathBuf {

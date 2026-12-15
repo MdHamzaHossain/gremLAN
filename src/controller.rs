@@ -193,9 +193,19 @@ pub fn ask_folder(
     key: &DeviceKey,
     store: &TrustStore,
 ) -> Result<Asker<TcpStream, TcpStream>, String> {
-    let (channel, _) = open_folder(address, key, store, true, Some(FOLDER_ANSWER_TIMEOUT))?;
+    ask_folder_cancellable(address, key, store).map(|(asker, _)| asker)
+}
+
+/// `ask_folder`, plus the connection's socket: shutting it down from another thread cancels
+/// whatever the asker is doing (the terminal's `cancel`).
+pub fn ask_folder_cancellable(
+    address: SocketAddr,
+    key: &DeviceKey,
+    store: &TrustStore,
+) -> Result<(Asker<TcpStream, TcpStream>, TcpStream), String> {
+    let (channel, _, socket) = open_folder(address, key, store, true, Some(FOLDER_ANSWER_TIMEOUT))?;
     let (reader, writer) = channel.split().map_err(|e| e.to_string())?;
-    Ok(Asker::new(reader, writer))
+    Ok((Asker::new(reader, writer), socket))
 }
 
 /// Offer the PC's shared folder to the laptop, and answer its requests until the connection
@@ -207,7 +217,7 @@ pub fn serve_folder(
     host: &Host,
 ) -> Result<(), String> {
     // Waits for the laptop's user with no time limit; ended by the connection closing.
-    let (channel, laptop) = open_folder(address, key, store, false, None)?;
+    let (channel, laptop, _) = open_folder(address, key, store, false, None)?;
     let name = store
         .device(&laptop)
         .map(|device| device.name.clone())
@@ -224,7 +234,7 @@ fn open_folder(
     store: &TrustStore,
     yours: bool,
     answer_timeout: Option<Duration>,
-) -> Result<(Channel<TcpStream>, PublicKey), String> {
+) -> Result<(Channel<TcpStream>, PublicKey, TcpStream), String> {
     let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)
         .map_err(|e| format!("cannot reach {address}: {e}"))?;
     stream
@@ -247,7 +257,7 @@ fn open_folder(
     stream
         .set_read_timeout(answer_timeout)
         .map_err(|e| e.to_string())?;
-    Ok((channel, laptop))
+    Ok((channel, laptop, stream))
 }
 
 fn receive_control(channel: &mut Channel<TcpStream>) -> Result<Control, String> {

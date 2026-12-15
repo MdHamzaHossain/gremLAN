@@ -34,7 +34,13 @@ their results up to that date; its "not yet tried" cells won't be run. v1 is tes
 | Clipboard permission kept across restarts | failing 2026-12-16, by design of GNOME 50: the dialog returns every start even with "remember" ticked; registering an app ID didn't help. xdg-desktop-portal-gnome 50.0 saves a session only with devices or screen-cast streams | — | known limit, README |
 | PC clipboard backend (read, write, secret marks incl. unreadable ones, size cap) | tested 2026-12-16 on the PC, again after the review fixes: `cargo test -p gremlan-clipboard --test windows -- --ignored` | n/a | |
 | Clipboard portal after the review fixes (`2306539`, D-43 `69cbb92`) | — | tested 2026-12-16 (receive restarted on the new binary; auto mode and secret test) | |
-| File send and folder browse | not yet tried | not yet tried | |
+| Shared folder: PC lists and downloads the laptop's (`ls`, `download`) | not yet tried | not yet tried | needs `share` set and re-pairing with folder access |
+| Shared folder: PC uploads, replaces, makes folders, deletes with modify; laptop's log shows versions | not yet tried | not yet tried | |
+| Shared folder: laptop uses the PC's folder (from `gremlan receive`) | not yet tried | not yet tried | |
+| Shared folder: read-only device refused a change | not yet tried | not yet tried | |
+| Shared folder: Bangla and emoji names both ways; a folder uploaded and downloaded whole | not yet tried | not yet tried | |
+| Shared folder: `cancel` mid-transfer leaves nothing | not yet tried | not yet tried | |
+| Shared folder speed over the LAN | not yet tried | not yet tried | loopback: 59 MB/s up, 83 MB/s down |
 | Manual connect by IP | not yet tried | not yet tried | |
 
 Conditions still to cover: Wi-Fi client isolation, blocked multicast, elevated windows and lock

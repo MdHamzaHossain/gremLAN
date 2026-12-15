@@ -35,6 +35,18 @@ pub trait PairingQuestions {
     fn allow_clipboard_in(&self, their_name: &str) -> bool;
     /// May this device receive this machine's clipboard?
     fn allow_clipboard_out(&self, their_name: &str) -> bool;
+    /// What may this device do with this machine's shared folder (D-44)?
+    fn folder_access(&self, their_name: &str) -> FolderAccess;
+}
+
+/// Access to this machine's shared folder, as asked at pairing (D-44).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderAccess {
+    None,
+    /// browse and download
+    Read,
+    /// also upload, replace and delete
+    Modify,
 }
 
 /// A finished pairing: the other device, as now saved in `store`.
@@ -121,6 +133,11 @@ fn exchange<S: Read + Write>(
     }
     if questions.allow_clipboard_out(&their_name) {
         capabilities = capabilities.with(Capability::ClipboardOut);
+    }
+    match questions.folder_access(&their_name) {
+        FolderAccess::None => {}
+        FolderAccess::Read => capabilities = capabilities.with(Capability::FolderRead),
+        FolderAccess::Modify => capabilities = capabilities.with(Capability::FolderModify),
     }
     updated.set_capabilities(&peer, capabilities);
     *store = updated;

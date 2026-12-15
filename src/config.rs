@@ -101,3 +101,46 @@ pub fn default_name() -> String {
         name
     }
 }
+
+/// Where `download` saves when no folder is given: the Downloads folder.
+pub fn downloads_dir() -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    {
+        let profile = std::env::var_os("USERPROFILE").ok_or("USERPROFILE is not set")?;
+        Ok(PathBuf::from(profile).join("Downloads"))
+    }
+    #[cfg(not(windows))]
+    {
+        let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME is not set")?);
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"));
+        let named = std::fs::read_to_string(config.join("user-dirs.dirs"))
+            .ok()
+            .and_then(|text| download_dir_from_user_dirs(&text, &home));
+        Ok(named.unwrap_or_else(|| home.join("Downloads")))
+    }
+}
+
+/// The `XDG_DOWNLOAD_DIR` line of a `user-dirs.dirs` file (the desktop's own, possibly
+/// translated, folder names), with `$HOME` replaced. `None` if it isn't there, or names the
+/// home folder itself.
+pub fn download_dir_from_user_dirs(text: &str, home: &Path) -> Option<PathBuf> {
+    let value = text.lines().find_map(|line| {
+        line.trim()
+            .strip_prefix("XDG_DOWNLOAD_DIR=")
+            .map(|value| value.trim().trim_matches('"').to_owned())
+    })?;
+    let path = match value.strip_prefix("$HOME") {
+        Some(rest) => {
+            let rest = rest.trim_start_matches('/');
+            if rest.is_empty() {
+                return None;
+            }
+            home.join(rest)
+        }
+        None => PathBuf::from(value),
+    };
+    // `has_root`, not `is_absolute`: the same answer on Linux, and the test runs on Windows too.
+    path.has_root().then_some(path)
+}

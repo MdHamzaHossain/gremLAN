@@ -242,6 +242,21 @@ impl Drop for Partial {
     }
 }
 
+/// Make a new folder called `name` in `folder`, or `name (1)`... if taken: a downloaded folder
+/// never merges into one already there. `create_dir` fails if the name exists, so there is no
+/// gap between checking and making.
+pub fn new_folder(folder: &Path, name: &str) -> Result<PathBuf, AskError> {
+    for copy in 0..MAX_COPIES {
+        let target = folder.join(copy_name(name, copy));
+        match fs::create_dir(&target) {
+            Ok(()) => return Ok(target),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(broken(&format!("{}: {error}", target.display()))),
+        }
+    }
+    Err(broken(&format!("too many copies of {name} here already")))
+}
+
 /// `report.pdf`, `report (1).pdf`, `report (2).pdf`... (`.bashrc` → `.bashrc (1)`).
 fn copy_name(name: &str, copy: u32) -> String {
     if copy == 0 {

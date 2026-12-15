@@ -1,0 +1,338 @@
+//! The folder commands typed in `gremlan receive` and `gremlan control` (D-44): `ls`,
+//! `download`, `upload [--replace]`, `mkdir`, `delete`, `cancel`.
+//!
+//! These only ask; the machine whose folder it is decides what is allowed (`gremlan_files::Host`).
+//! This side keeps its own disk safe: downloads never replace anything here, and uploading a
+//! folder skips links (what a link points to is never sent).
+//!
+//! Paths on the other machine are typed with `/` or `\`; paths with spaces go in double quotes.
+
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+use gremlan_files::{kind_name, new_folder, AskError, Asker};
+use gremlan_proto::{check_file_name, EntryKind, FolderPath, NoFolder};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FolderCommand {
+    /// `ls [path]`
+    List(FolderPath),
+    /// `download <path> [local folder]`; `None`: the Downloads folder
+    Download {
+        remote: FolderPath,
+        into: Option<PathBuf>,
+    },
+    /// `upload [--replace] <local file or folder> [folder there]`
+    Upload {
+        local: PathBuf,
+        into: FolderPath,
+        replace: bool,
+    },
+    /// `mkdir <path>`
+    MakeFolder(FolderPath),
+    /// `delete <path>`: a file, or a folder and everything in it
+    Delete(FolderPath),
+    /// `cancel`: stop the transfer running now
+    Cancel,
+}
+
+/// The commands, for the terminal's help line.
+pub const HELP: &str = "folders: ls [path], download <path> [here], upload [--replace] <file or \
+                        folder> [there], mkdir <path>, delete <path>, cancel";
+
+/// Read a typed line. `None`: not a folder command (something else may be); `Some(Err)`: a
+/// folder command typed wrong, and what is wrong.
+pub fn parse(line: &str) -> Option<Result<FolderCommand, String>> {
+    let first = line.split_whitespace().next()?.to_ascii_lowercase();
+    if !matches!(
+        first.as_str(),
+        "ls" | "download" | "upload" | "mkdir" | "delete" | "cancel"
+    ) {
+        return None;
+    }
+    Some(parse_words(&first, line))
+}
+
+fn parse_words(command: &str, line: &str) -> Result<FolderCommand, String> {
+    let words = words(line)?;
+    let args = &words[1..];
+    let usage = |text: &str| Err(format!("usage: {text}"));
+    match (command, args) {
+        ("ls", []) => Ok(FolderCommand::List(FolderPath::root())),
+        ("ls", [path]) => Ok(FolderCommand::List(remote_path(path)?)),
+        ("ls", _) => usage("ls [path] (quote a path with spaces)"),
+        ("download", [path]) => Ok(FolderCommand::Download {
+            remote: remote_item(path)?,
+            into: None,
+        }),
+        ("download", [path, into]) => Ok(FolderCommand::Download {
+            remote: remote_item(path)?,
+            into: Some(PathBuf::from(into)),
+        }),
+        ("download", _) => usage("download <path there> [folder here]"),
+        ("upload", args) => {
+            let (replace, args) = match args {
+                [flag, rest @ ..] if flag == "--replace" => (true, rest),
+                [flag, ..] if flag.starts_with("--") => {
+                    return usage("upload [--replace] <file or folder here> [folder there]")
+                }
+                _ => (false, args),
+            };
+            let (local, into) = match args {
+                [local] => (local, FolderPath::root()),
+                [local, into] => (local, remote_path(into)?),
+                _ => return usage("upload [--replace] <file or folder here> [folder there]"),
+            };
+            Ok(FolderCommand::Upload {
+                local: PathBuf::from(local),
+                into,
+                replace,
+            })
+        }
+        ("mkdir", [path]) => Ok(FolderCommand::MakeFolder(remote_item(path)?)),
+        ("mkdir", _) => usage("mkdir <path there>"),
+        ("delete", [path]) => Ok(FolderCommand::Delete(remote_item(path)?)),
+        ("delete", _) => usage("delete <path there>"),
+        ("cancel", []) => Ok(FolderCommand::Cancel),
+        _ => usage("cancel"),
+    }
+}
+
+/// Split a line into words; `"..."` keeps spaces (no escapes, so Windows paths type as they
+/// are).
+pub fn words(line: &str) -> Result<Vec<String>, String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut started = false;
+    for c in line.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if started {
+                    words.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            c => {
+                current.push(c);
+                started = true;
+            }
+        }
+    }
+    if quoted {
+        return Err("a quote is not closed".into());
+    }
+    if started {
+        words.push(current);
+    }
+    Ok(words)
+}
+
+/// A path in the other machine's shared folder, typed with `/` or `\`; empty or `/` is the
+/// folder itself.
+pub fn remote_path(text: &str) -> Result<FolderPath, String> {
+    let names: Vec<String> = text
+        .split(['/', '\\'])
+        .filter(|name| !name.is_empty())
+        .map(String::from)
+        .collect();
+    FolderPath::new(names).map_err(|e| format!("`{text}`: {e}"))
+}
+
+/// Like `remote_path`, but something inside the folder, not the folder itself.
+fn remote_item(text: &str) -> Result<FolderPath, String> {
+    let path = remote_path(text)?;
+    if path.is_root() {
+        return Err("give a file or folder inside the shared folder".into());
+    }
+    Ok(path)
+}
+
+/// Run one command (not `cancel`: the caller handles that). `downloads` is where `download`
+/// saves without a folder given. Each line to show is given to `say`.
+pub fn run<R: Read, W: Write>(
+    asker: &mut Asker<R, W>,
+    command: &FolderCommand,
+    downloads: &Path,
+    say: &mut dyn FnMut(String),
+) -> Result<(), AskError> {
+    match command {
+        FolderCommand::List(path) => {
+            let (mut entries, more) = asker.list(path)?;
+            entries.sort_by(|a, b| {
+                (a.kind != EntryKind::Folder, a.name.to_lowercase())
+                    .cmp(&(b.kind != EntryKind::Folder, b.name.to_lowercase()))
+            });
+            if entries.is_empty() {
+                say("(empty)".into());
+            }
+            for entry in entries {
+                match entry.kind {
+                    EntryKind::Folder => {
+                        say(format!("{:>10}  {}/", kind_name(entry.kind), entry.name))
+                    }
+                    EntryKind::File => {
+                        say(format!("{:>10}  {}", size_text(entry.size), entry.name))
+                    }
+                }
+            }
+            if more {
+                say("(more entries than shown)".into());
+            }
+            Ok(())
+        }
+        FolderCommand::Download { remote, into } => {
+            let into = into.as_deref().unwrap_or(downloads);
+            if !into.is_dir() {
+                return Err(local(&format!("{} is not a folder here", into.display())));
+            }
+            match asker.download(remote, into) {
+                Ok(saved) => {
+                    say(format!("Saved {}", saved.display()));
+                    Ok(())
+                }
+                Err(AskError::Refused(NoFolder::NotAFile)) => {
+                    let name = remote.names().last().expect("not the root");
+                    let folder = new_folder(into, name)?;
+                    let count = download_tree(asker, remote, &folder, say)?;
+                    say(format!("Saved {count} files in {}", folder.display()));
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            }
+        }
+        FolderCommand::Upload {
+            local: path,
+            into,
+            replace,
+        } => {
+            let count = upload_any(asker, path, into, *replace, say)?;
+            if count != 1 || path.is_dir() {
+                say(format!("Uploaded {count} files"));
+            }
+            Ok(())
+        }
+        FolderCommand::MakeFolder(path) => {
+            asker.make_folder(path)?;
+            say(format!("Made the folder {path}"));
+            Ok(())
+        }
+        FolderCommand::Delete(path) => {
+            asker.delete(path)?;
+            say(format!("Deleted {path}"));
+            Ok(())
+        }
+        FolderCommand::Cancel => Ok(()),
+    }
+}
+
+/// Download the folder `remote` into the new local folder `here`; returns the files saved.
+fn download_tree<R: Read, W: Write>(
+    asker: &mut Asker<R, W>,
+    remote: &FolderPath,
+    here: &Path,
+    say: &mut dyn FnMut(String),
+) -> Result<usize, AskError> {
+    let (entries, more) = asker.list(remote)?;
+    if more {
+        say(format!(
+            "{remote}: more entries than the other side lists; some not downloaded"
+        ));
+    }
+    let mut count = 0;
+    for entry in entries {
+        let child = join(remote, &entry.name)?;
+        match entry.kind {
+            EntryKind::File => {
+                asker.download(&child, here)?;
+                count += 1;
+            }
+            EntryKind::Folder => {
+                let folder = new_folder(here, &entry.name)?;
+                count += download_tree(asker, &child, &folder, say)?;
+            }
+        }
+    }
+    Ok(count)
+}
+
+/// Upload a local file, or a folder and everything in it, into `into`; returns the files sent.
+fn upload_any<R: Read, W: Write>(
+    asker: &mut Asker<R, W>,
+    path: &Path,
+    into: &FolderPath,
+    replace: bool,
+    say: &mut dyn FnMut(String),
+) -> Result<usize, AskError> {
+    let meta =
+        fs::symlink_metadata(path).map_err(|e| local(&format!("{}: {e}", path.display())))?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| local(&format!("{} has no usable name", path.display())))?;
+    if meta.file_type().is_symlink() {
+        say(format!(
+            "skipped {} (a link; links aren't sent)",
+            path.display()
+        ));
+        return Ok(0);
+    }
+    if check_file_name(name).is_err() {
+        say(format!(
+            "skipped {} (a name the other system can't store)",
+            path.display()
+        ));
+        return Ok(0);
+    }
+    let target = join(into, name)?;
+    if meta.is_file() {
+        let version = asker.upload(path, &target, replace)?;
+        say(format!("Uploaded {target} (version {version})"));
+        return Ok(1);
+    }
+    if !meta.is_dir() {
+        say(format!("skipped {} (not a file or folder)", path.display()));
+        return Ok(0);
+    }
+    asker.make_folder(&target)?;
+    let mut children: Vec<PathBuf> = fs::read_dir(path)
+        .map_err(|e| local(&format!("{}: {e}", path.display())))?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .collect();
+    children.sort();
+    let mut count = 0;
+    for child in children {
+        count += upload_any(asker, &child, &target, replace, say)?;
+    }
+    Ok(count)
+}
+
+fn join(path: &FolderPath, name: &str) -> Result<FolderPath, AskError> {
+    let mut names = path.names().to_vec();
+    names.push(name.to_owned());
+    FolderPath::new(names).map_err(|e| local(&format!("{path}/{name}: {e}")))
+}
+
+fn local(reason: &str) -> AskError {
+    AskError::Broken(reason.to_owned())
+}
+
+/// `512 B`, `12.3 KB`, `4.0 MB`, `1.2 GB` (powers of 1000, as file managers show).
+pub fn size_text(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1000 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1000.0;
+    let mut unit = 0;
+    while value >= 1000.0 && unit + 1 < UNITS.len() {
+        value /= 1000.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
+}

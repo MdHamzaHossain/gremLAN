@@ -6,7 +6,7 @@ use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
 use std::process::ExitCode;
 
 use gremlan::config::{self, DEFAULT_PORT};
-use gremlan::pairing::{self, PairingQuestions};
+use gremlan::pairing::{self, FolderAccess, PairingQuestions};
 use gremlan::settings;
 
 const USAGE: &str = "\
@@ -33,10 +33,16 @@ Usage:
                                                    shares the clipboard of the machine the
                                                    pointer is on
   gremlan settings clipboard-ignore <a.exe, b.exe> programs whose copies never leave
+  gremlan settings share <folder>|none            the one folder paired devices may use, as
+                                                   each was allowed at pairing
   (record: press the keys and let go; Windows only. Keys look like leftctrl+leftshift.)
 
 --edge and --hotkey change the setting for one run only. While gremlan control runs, type
 `send` (the PC's clipboard to the laptop) or `get` (the laptop's to the PC).
+
+While gremlan control or receive runs, the other machine's shared folder: `ls [path]`,
+`download <path> [folder here]`, `upload [--replace] <file or folder> [folder there]`,
+`mkdir <path>`, `delete <path>`, `cancel`. Quote paths with spaces.
 
 Ctrl+Alt+Shift+G always brings input back to the PC.";
 
@@ -170,6 +176,19 @@ impl PairingQuestions for Terminal {
              manager marks as secret is never sent.)"
         ))
     }
+
+    fn folder_access(&self, their_name: &str) -> FolderAccess {
+        let answer = ask(&format!(
+            "What may \"{their_name}\" do with this machine's shared folder (if you share one)?\n  \
+             none, read (browse and download) or modify (also upload, replace and delete) \
+             [none] "
+        ));
+        match answer.as_deref() {
+            Some("read" | "r") => FolderAccess::Read,
+            Some("modify" | "m") => FolderAccess::Modify,
+            _ => FolderAccess::None,
+        }
+    }
 }
 
 fn ask_yes_no(question: &str) -> bool {
@@ -266,6 +285,16 @@ fn settings_command(args: &[String]) -> Result<(), String> {
             settings::save(&dir, &current)?;
             println!("Saved.");
         }
+        [name, folder @ ..] if name == "share" && !folder.is_empty() => {
+            // Unquoted spaces arrive as separate words.
+            let share = settings::parse_share(&folder.join(" "))?;
+            if let Some(path) = &share {
+                gremlan_files::SharedFolder::open(path, &dir)?;
+            }
+            current.share = share;
+            settings::save(&dir, &current)?;
+            println!("Saved. It takes effect when gremlan receive or control next starts.");
+        }
         [name, apps @ ..] if name == "clipboard-ignore" => {
             current.clipboard_ignore = settings::parse_apps(&apps.join(" "))?;
             settings::save(&dir, &current)?;
@@ -325,7 +354,67 @@ fn settings_command(args: &[String]) -> Result<(), String> {
         "  clipboard-ignore = {}  (copies from these programs never leave)",
         current.clipboard_ignore.join(", ")
     );
+    println!(
+        "  share = {}  (the folder paired devices may use, as each was allowed)",
+        settings::share_text(&current.share)
+    );
     Ok(())
+}
+
+/// This machine's shared folder (D-44), if one is set and can be shared. Failing only turns
+/// the shared folder off: everything else still works.
+fn start_folder(dir: &std::path::Path, saved: &settings::Settings) -> gremlan_files::Host {
+    use gremlan_files::{ChangeLog, Host, SharedFolder};
+
+    let Some(path) = &saved.share else {
+        return Host::none();
+    };
+    let log_path = dir.join("shared-folder.log");
+    match SharedFolder::open(path, dir)
+        .and_then(|folder| ChangeLog::open(&log_path).map(|log| Host::new(folder, log)))
+    {
+        Ok(host) => {
+            println!(
+                "Shared folder: {} (as each paired device was allowed; changes logged in {})",
+                path.display(),
+                log_path.display()
+            );
+            host
+        }
+        Err(error) => {
+            eprintln!("Shared folder off: {error}");
+            Host::none()
+        }
+    }
+}
+
+/// Runs one folder command at a time on its own thread, so the terminal stays free for
+/// `cancel` (and everything else).
+#[derive(Clone, Default)]
+struct FolderWork {
+    busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl FolderWork {
+    /// Start `work` unless a command is running. `work` returns the failure to print.
+    fn start(&self, work: impl FnOnce() -> Result<(), gremlan_files::AskError> + Send + 'static) {
+        use std::sync::atomic::Ordering;
+        if self.busy.swap(true, Ordering::SeqCst) {
+            println!("A folder command is still running; `cancel` stops it.");
+            return;
+        }
+        let busy = std::sync::Arc::clone(&self.busy);
+        std::thread::spawn(move || {
+            if let Err(error) = work() {
+                println!("Not done: {error}");
+            }
+            busy.store(false, Ordering::SeqCst);
+        });
+    }
+
+    fn is_busy(&self) -> bool {
+        self.busy.load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 /// Record a key combination by pressing it (Windows), and confirm it.
@@ -362,6 +451,8 @@ fn receive(args: &[String]) -> Result<(), String> {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc, Mutex};
     use std::time::Duration;
+
+    use std::path::PathBuf;
 
     use gremlan::desktop::{self, LockWatcher};
     use gremlan::receiver::{GrantPrompt, Indicator, Injector, LockState, Receiver};
@@ -408,9 +499,12 @@ fn receive(args: &[String]) -> Result<(), String> {
         }
     }
 
-    fn read_terminal(terminal: &Terminal, receiver: &Receiver) {
-        for line in std::io::stdin().lines().map_while(Result::ok) {
-            let line = line.trim().to_lowercase();
+    fn read_terminal(terminal: &Terminal, receiver: &Arc<Receiver>, downloads: PathBuf) {
+        use gremlan::folder_commands::{self, FolderCommand};
+
+        let work = FolderWork::default();
+        for typed in std::io::stdin().lines().map_while(Result::ok) {
+            let line = typed.trim().to_lowercase();
             let waiting = terminal
                 .answer
                 .lock()
@@ -420,13 +514,35 @@ fn receive(args: &[String]) -> Result<(), String> {
                 let _ = answer.send(line);
                 continue;
             }
-            match line.as_str() {
-                "send" => receiver
-                    .send_clipboard_to_all()
-                    .iter()
-                    .for_each(|line| println!("{line}")),
-                "" => {}
-                other => println!("unknown command `{other}`: type `send` to send this clipboard"),
+            // Folder commands keep their case: paths need it.
+            match folder_commands::parse(typed.trim()) {
+                Some(Err(error)) => println!("{error}"),
+                Some(Ok(FolderCommand::Cancel)) if work.is_busy() => {
+                    receiver.cancel_folder();
+                    println!("Cancelling; nothing half-done is kept.");
+                }
+                Some(Ok(FolderCommand::Cancel)) => println!("Nothing to cancel."),
+                Some(Ok(command)) => {
+                    let (receiver, downloads) = (Arc::clone(receiver), downloads.clone());
+                    work.start(move || {
+                        receiver.ask_folder(|asker| {
+                            folder_commands::run(asker, &command, &downloads, &mut |line| {
+                                println!("{line}")
+                            })
+                        })
+                    });
+                }
+                None => match line.as_str() {
+                    "send" => receiver
+                        .send_clipboard_to_all()
+                        .iter()
+                        .for_each(|line| println!("{line}")),
+                    "" => {}
+                    other => println!(
+                        "unknown command `{other}`: `send` sends this clipboard; {}",
+                        folder_commands::HELP
+                    ),
+                },
             }
         }
         // No terminal (or it closed): every question from now on is answered no.
@@ -507,7 +623,8 @@ fn receive(args: &[String]) -> Result<(), String> {
         Box::new(Lock(LockWatcher::start())),
         Box::new(Shown(0)),
     )
-    .with_edge_keys(edge.clone());
+    .with_edge_keys(edge.clone())
+    .with_folder(start_folder(&dir, &saved));
     if let Some(clipboard) = clipboard {
         receiver = receiver.with_clipboard(
             clipboard,
@@ -516,9 +633,10 @@ fn receive(args: &[String]) -> Result<(), String> {
         );
     }
     let receiver = Arc::new(receiver);
+    let downloads = config::downloads_dir()?;
     std::thread::spawn({
         let receiver = Arc::clone(&receiver);
-        move || read_terminal(&terminal, &receiver)
+        move || read_terminal(&terminal, &receiver, downloads)
     });
     println!(
         "Receiving on port {} (screen {}x{}, crossing back: {}). Ctrl+C stops and releases \
@@ -625,6 +743,7 @@ fn control(args: &[String]) -> Result<(), String> {
     use std::time::{Duration, Instant};
 
     use gremlan::controller::{self, FromLaptop, LaptopMessages, KEEP_ALIVE};
+    use gremlan::folder_commands::{self, FolderCommand};
     use gremlan_clipboard::{describe, WindowsClipboard};
     use gremlan_proto::{Control, Edge, Event, Message};
     use input_capture::crossing::{HoldKeys, Rect};
@@ -658,9 +777,12 @@ fn control(args: &[String]) -> Result<(), String> {
     let exit_keys = options.edge.take().unwrap_or_else(|| saved.edge.clone());
     let hotkey_keys = saved.hotkey.clone();
     let address = resolve(host, options.port)?;
+    let folder = start_folder(&dir, &saved);
+    let downloads = config::downloads_dir()?;
 
     println!("Asking {address} for control; answer on the laptop...");
     let granted = controller::request_control(address, &key, &store)?;
+    let key = Arc::new(key);
     let (width, height) = granted.screen;
     println!(
         "\"{}\" granted control for {} min. Ctrl+C here (on the PC) stops.\n  \
@@ -735,15 +857,29 @@ fn control(args: &[String]) -> Result<(), String> {
         }
     });
 
-    // `send` and `get` typed in this terminal.
+    // Offer this PC's folder to the laptop (D-45): the laptop can't connect here, so the PC
+    // keeps one connection open for it, and opens a new one whenever that ends.
+    std::thread::spawn({
+        let (ended, key, store) = (Arc::clone(&ended), Arc::clone(&key), store.clone());
+        move || {
+            while !ended.load(Ordering::SeqCst) {
+                let _ = controller::serve_folder(address, &key, &store, &folder);
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        }
+    });
+
+    // Commands typed in this terminal: `send`, `get`, and the folder commands.
     let (typed_tx, typed) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
         for line in std::io::stdin().lines().map_while(Result::ok) {
-            if typed_tx.send(line.trim().to_ascii_lowercase()).is_err() {
+            if typed_tx.send(line.trim().to_owned()).is_err() {
                 break;
             }
         }
     });
+    let folder_work = FolderWork::default();
+    let folder_socket = Arc::new(std::sync::Mutex::new(None::<std::net::TcpStream>));
     let mut pc_clipboard = WindowsClipboard;
     // The PC's clipboard as messages for the laptop, or nothing (and why, printed).
     let mut clipboard_out = |quiet_if_empty: bool| -> Vec<Message> {
@@ -791,12 +927,42 @@ fn control(args: &[String]) -> Result<(), String> {
                 }
             }
         }
-        for line in typed.try_iter() {
-            match line.as_str() {
-                "send" => messages.extend(clipboard_out(false)),
-                "get" => messages.push(Message::Control(Control::ClipboardRequest)),
-                "" => {}
-                other => println!("unknown command `{other}`: type `send` or `get`"),
+        for typed_line in typed.try_iter() {
+            match folder_commands::parse(&typed_line) {
+                Some(Err(error)) => println!("{error}"),
+                Some(Ok(FolderCommand::Cancel)) if folder_work.is_busy() => {
+                    if let Some(socket) = lock_any(&folder_socket).as_ref() {
+                        let _ = socket.shutdown(std::net::Shutdown::Both);
+                    }
+                    println!("Cancelling; nothing half-done is kept.");
+                }
+                Some(Ok(FolderCommand::Cancel)) => println!("Nothing to cancel."),
+                Some(Ok(command)) => {
+                    let (key, store, downloads) =
+                        (Arc::clone(&key), store.clone(), downloads.clone());
+                    let socket_slot = Arc::clone(&folder_socket);
+                    folder_work.start(move || {
+                        let (mut asker, socket) =
+                            controller::ask_folder_cancellable(address, &key, &store)
+                                .map_err(gremlan_files::AskError::Broken)?;
+                        *lock_any(&socket_slot) = Some(socket);
+                        let result =
+                            folder_commands::run(&mut asker, &command, &downloads, &mut |line| {
+                                println!("{line}")
+                            });
+                        lock_any(&socket_slot).take();
+                        result
+                    });
+                }
+                None => match typed_line.to_ascii_lowercase().as_str() {
+                    "send" => messages.extend(clipboard_out(false)),
+                    "get" => messages.push(Message::Control(Control::ClipboardRequest)),
+                    "" => {}
+                    other => println!(
+                        "unknown command `{other}`: `send`, `get`; {}",
+                        folder_commands::HELP
+                    ),
+                },
             }
         }
         match capture.events().recv_timeout(Duration::from_millis(50)) {
@@ -834,6 +1000,11 @@ fn control(args: &[String]) -> Result<(), String> {
 #[cfg(not(windows))]
 fn control(_args: &[String]) -> Result<(), String> {
     Err("controlling another machine is Windows-only in this version".into())
+}
+
+#[cfg(windows)]
+fn lock_any<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 /// "on touch", or "while leftctrl is held".
