@@ -34,6 +34,7 @@ dependencies = [
 name = "input-injection"
 version = "0.1.0"
 dependencies = [
+ "gremlan-proto",
  "libc",
 ]
 

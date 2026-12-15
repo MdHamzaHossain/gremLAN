@@ -77,7 +77,7 @@ fn scroll_at_exactly_the_limit_is_accepted() {
 
 #[test]
 fn first_and_last_key_of_each_allowed_range_are_accepted() {
-    for key in [1, 0xff, 0x160, 0x2ff] {
+    for key in [1, 0xff, 0x160, 0x21f, 0x224, 0x2bf] {
         round_trip(Event::Key {
             key,
             state: State::Pressed,
@@ -210,6 +210,21 @@ fn a_button_outside_the_mouse_button_range_is_refused() {
 fn a_mouse_button_sent_as_a_key_is_refused() {
     // BTN_LEFT and friends are inside KEY_MAX, but must come as Button events.
     for key in [0x100u16, 0x110, 0x117, 0x15f] {
+        let [high, low] = key.to_be_bytes();
+        assert!(
+            matches!(
+                Event::decode(&[3, high, low, 1]),
+                Err(ProtocolError::OutOfRange { field: "key", .. })
+            ),
+            "key {key:#x} accepted"
+        );
+    }
+}
+
+#[test]
+fn a_gamepad_button_sent_as_a_key_is_refused() {
+    // D-pad and BTN_TRIGGER_HAPPY: accepting them made our device look like a joystick.
+    for key in [0x220u16, 0x223, 0x2c0, 0x2e7, 0x2ff] {
         let [high, low] = key.to_be_bytes();
         assert!(
             matches!(

@@ -21,10 +21,14 @@ pub const MAX_SCROLL: i32 = 120 * 100;
 /// linux/input-event-codes.h.
 pub const BUTTON_CODES: std::ops::RangeInclusive<u16> = 0x110..=0x117;
 
-/// Keyboard key codes accepted: `KEY_ESC` (1) to 0xff, and `KEY_OK` (0x160) to `KEY_MAX`
-/// (0x2ff), from linux/input-event-codes.h. The gap 0x100..=0x15f holds mouse, joystick and
-/// tablet buttons, which must arrive as `Button` events, never as keys.
-pub const KEY_CODES: [std::ops::RangeInclusive<u16>; 2] = [1..=0xff, 0x160..=0x2ff];
+/// Keyboard key codes accepted, from linux/input-event-codes.h: `KEY_ESC` (1) to 0xff,
+/// `KEY_OK` (0x160) to 0x21f, and 0x224 to 0x2bf. Left out on purpose, because they are buttons,
+/// not keys:
+/// - 0x100..=0x15f: mouse, joystick and tablet buttons (they arrive as `Button` events);
+/// - 0x220..=0x223: gamepad D-pad buttons;
+/// - 0x2c0..=0x2ff: `BTN_TRIGGER_HAPPY` gamepad buttons and unused codes. Advertising these made
+///   the kernel register our virtual device as a joystick (seen on both laptops, 2026-12-15).
+pub const KEY_CODES: [std::ops::RangeInclusive<u16>; 3] = [1..=0xff, 0x160..=0x21f, 0x224..=0x2bf];
 
 /// Size of the largest encoded event (motion: type byte and two f64).
 pub const MAX_EVENT_SIZE: usize = 1 + 8 + 8;
