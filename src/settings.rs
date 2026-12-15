@@ -267,6 +267,13 @@ pub fn parse_apps(text: &str) -> Result<Vec<String>, String> {
                 "`{app}` should be a program's file name, without a folder"
             ));
         }
+        // `#` starts a comment and a control character can end the line: either would change
+        // what the file says when it is read back (review 2026-12-16, Puku F5).
+        if app.contains('#') || app.chars().any(char::is_control) {
+            return Err(format!(
+                "{app:?} has a character a settings file can't hold"
+            ));
+        }
     }
     Ok(apps)
 }

@@ -188,3 +188,26 @@ fn wrong_clipboard_settings_are_refused() {
     let many = format!("clipboard-ignore = {}", vec!["a.exe"; 33].join(","));
     assert!(Settings::from_text(&many).is_err());
 }
+
+/// Review 2026-12-16 (Puku F5): a program name that would change the file's meaning when saved
+/// is refused. `#` starts a comment, so `keep#ass.exe` would read back as `keep` and stop
+/// protecting anything; a line break would make the file unreadable.
+#[test]
+fn an_ignored_app_name_that_would_change_the_file_is_refused() {
+    for name in [
+        "keep#ass.exe",
+        "keep\nass.exe",
+        "keep\rass.exe",
+        "keep\tass.exe",
+    ] {
+        assert!(
+            settings::parse_apps(name).is_err(),
+            "{name:?} should be refused"
+        );
+    }
+    let ok = Settings {
+        clipboard_ignore: settings::parse_apps("KeePass.exe, my app.exe").unwrap(),
+        ..Settings::default()
+    };
+    assert_eq!(Settings::from_text(&ok.to_text()).unwrap(), ok);
+}
