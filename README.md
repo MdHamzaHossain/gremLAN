@@ -13,7 +13,7 @@ the machine being controlled, and nothing travels unencrypted.
 > Fedora laptop, and they share a clipboard and a folder each. Not released yet. What has run on
 > which machine is in [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md).
 
-**328 tests pass on the Windows PC and 333 on the Linux laptop** (Fedora 44),
+**344 tests pass on the Windows PC and 348 on the Linux laptop** (Fedora 44),
 and every security rule has been broken on purpose once to see a test fail.
 
 ## Features
@@ -29,7 +29,7 @@ and every security rule has been broken on purpose once to see a test fail.
 | "Controlled by <device>" shown on the laptop; no input while it is locked | Built; lock state and notification checked on the T490s |
 | Shared clipboard (text, manual hotkey, automatic opt-in that sends only a new copy) | Works PC <-> laptop (shortcut both ways, `send`/`get`, auto mode; a secret-marked copy refused on the PC). On GNOME the laptop asks permission each time `receive` starts |
 | One shared folder per machine: browse, download, and (with modify) upload, replace, make folders, delete; changes logged with version numbers | Built; list, download, upload (to a new nested path too), replace, nested folders, delete, cancel, whole folders, Bangla and emoji names, the longest names and paths, and refusal without access tested PC -> T490s (about 11 MB/s); the laptop using the PC's folder not yet tried |
-| Connect by IP address when discovery is blocked | Planned |
+| Connect by IP address (gremlan has no discovery in v1, so this is the only way) | Built; every real run used it, PC -> T490s |
 
 ## Use it
 
@@ -159,11 +159,14 @@ Full list with licences in [`THIRD_PARTY_LICENSES/`](THIRD_PARTY_LICENSES/README
 
 **AI tools used:** Claude Code (Claude Opus and Sonnet) wrote the code with Hamza directing and
 reviewing; Puku reviewed the design and code for security issues (its findings that came with a
-failing case were fixed).
+failing case were fixed); GitHub Copilot gave a second opinion on the threat model; Kiro
+audited licences, credits and these claims.
 
 ## Author
 
 Hamza. A personal project, inspired by [Lan Mouse](https://github.com/feschber/lan-mouse) and
-[Mousehop](https://github.com/jondkinney/mousehop) (ideas credited, not forked).
+[Mousehop](https://github.com/jondkinney/mousehop) was studied as a reference, but no idea or code
+was taken from it. Every idea taken from another project is in [`CREDITS.md`](CREDITS.md) and
+[`PROVENANCE.md`](PROVENANCE.md); nothing is forked.
 
 Licence: GPL-3.0-or-later.
