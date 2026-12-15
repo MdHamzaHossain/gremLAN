@@ -1,0 +1,31 @@
+# Local AI kit, prompts and logs (never published)
+CLAUDE.md
+AGENTS.md
+notes/
+reviews/
+promptLog.md
+
+# Rust build output
+target/
+**/*.rs.bk
+
+# Keys, pairing data and local config (never published)
+*.pem
+*.key
+*.p12
+*.pfx
+.env
+.env.*
+!.env.example
+pairing*.json
+trusted_devices*.toml
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
