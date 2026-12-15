@@ -247,3 +247,31 @@ fn a_damaged_paired_device_list_is_refused_with_its_line() {
         }))
     ));
 }
+
+// ---------------- small private texts (the clipboard portal's restore token)
+
+#[test]
+fn a_private_text_round_trips_and_is_saved_private() {
+    let dir = TempDir::new();
+    let path = dir.file("clipboard-token");
+    files::save_private_text(&path, "a-token").unwrap();
+    assert!(files::is_private(&path).unwrap());
+    assert_eq!(files::load_private_text(&path, 64).unwrap(), "a-token");
+}
+
+#[test]
+fn a_private_text_others_can_read_or_too_large_is_refused() {
+    let dir = TempDir::new();
+    let path = dir.file("clipboard-token");
+    files::save_private_text(&path, &"x".repeat(65)).unwrap();
+    assert!(matches!(
+        files::load_private_text(&path, 64),
+        Err(FileError::TooLarge { .. })
+    ));
+    files::save_private_text(&path, "a-token").unwrap();
+    testing::make_public(&path).unwrap();
+    assert!(matches!(
+        files::load_private_text(&path, 64),
+        Err(FileError::NotPrivate { .. })
+    ));
+}

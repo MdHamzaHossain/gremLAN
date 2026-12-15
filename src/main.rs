@@ -359,7 +359,8 @@ fn record() -> Result<Vec<u16>, String> {
 
 #[cfg(target_os = "linux")]
 fn receive(args: &[String]) -> Result<(), String> {
-    use std::sync::{Arc, Mutex};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Arc, Mutex};
     use std::time::Duration;
 
     use gremlan::desktop::{self, LockWatcher};
@@ -384,13 +385,66 @@ fn receive(args: &[String]) -> Result<(), String> {
         }
     }
 
+    /// The terminal has one reader (`read_terminal`): a line answers the question being asked,
+    /// if there is one, and is a command (`send`) otherwise.
+    #[derive(Default)]
+    struct Terminal {
+        answer: Mutex<Option<mpsc::Sender<String>>>,
+        closed: AtomicBool,
+    }
+
+    impl Terminal {
+        fn ask(&self, question: &str) -> Option<String> {
+            let (tx, rx) = mpsc::channel();
+            *self.answer.lock().unwrap_or_else(|p| p.into_inner()) = Some(tx);
+            if self.closed.load(Ordering::SeqCst) {
+                return None;
+            }
+            print!("{question}");
+            let _ = std::io::stdout().flush();
+            let answer = rx.recv().ok();
+            self.answer.lock().unwrap_or_else(|p| p.into_inner()).take();
+            answer
+        }
+    }
+
+    fn read_terminal(terminal: &Terminal, receiver: &Receiver) {
+        for line in std::io::stdin().lines().map_while(Result::ok) {
+            let line = line.trim().to_lowercase();
+            let waiting = terminal
+                .answer
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take();
+            if let Some(answer) = waiting {
+                let _ = answer.send(line);
+                continue;
+            }
+            match line.as_str() {
+                "send" => receiver
+                    .send_clipboard_to_all()
+                    .iter()
+                    .for_each(|line| println!("{line}")),
+                "" => {}
+                other => println!("unknown command `{other}`: type `send` to send this clipboard"),
+            }
+        }
+        // No terminal (or it closed): every question from now on is answered no.
+        terminal.closed.store(true, Ordering::SeqCst);
+        terminal
+            .answer
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
+    }
+
     /// One question at a time, even if two devices ask together.
-    struct Prompt(Mutex<()>);
+    struct Prompt(Mutex<()>, Arc<Terminal>);
     impl GrantPrompt for Prompt {
         fn ask(&self, device_name: &str) -> Option<Duration> {
             let _one_at_a_time = self.0.lock().unwrap_or_else(|p| p.into_inner());
             println!();
-            let answer = ask(&format!(
+            let answer = self.1.ask(&format!(
                 "\"{device_name}\" asks to control this machine's mouse and keyboard.\n\
                  Allow? [y = 1 hour / a number of minutes (max 480) / N] "
             ))?;
@@ -430,10 +484,9 @@ fn receive(args: &[String]) -> Result<(), String> {
     if store.devices().next().is_none() {
         return Err("no paired devices: run `gremlan pair --listen` first".into());
     }
-    let edge = match options.edge {
-        Some(keys) => keys,
-        None => settings::load(&dir)?.edge,
-    };
+    let saved = settings::load(&dir)?;
+    let edge = options.edge.unwrap_or_else(|| saved.edge.clone());
+    let clipboard = start_clipboard(&dir, &store);
     let screen = match options.screen {
         Some(size) => size,
         None => detect_screen().ok_or("cannot find the screen size; give --screen WxH")?,
@@ -444,18 +497,29 @@ fn receive(args: &[String]) -> Result<(), String> {
     let listener = TcpListener::bind(("0.0.0.0", options.port))
         .map_err(|e| format!("cannot listen on port {}: {e}", options.port))?;
 
-    let receiver = Arc::new(
-        Receiver::new(
-            key,
-            store,
-            screen,
-            Box::new(Uinput(device)),
-            Box::new(Prompt(Mutex::new(()))),
-            Box::new(Lock(LockWatcher::start())),
-            Box::new(Shown(0)),
-        )
-        .with_edge_keys(edge.clone()),
-    );
+    let terminal = Arc::new(Terminal::default());
+    let mut receiver = Receiver::new(
+        key,
+        store,
+        screen,
+        Box::new(Uinput(device)),
+        Box::new(Prompt(Mutex::new(()), Arc::clone(&terminal))),
+        Box::new(Lock(LockWatcher::start())),
+        Box::new(Shown(0)),
+    )
+    .with_edge_keys(edge.clone());
+    if let Some(clipboard) = clipboard {
+        receiver = receiver.with_clipboard(
+            clipboard,
+            saved.clipboard_auto,
+            saved.clipboard_ignore.clone(),
+        );
+    }
+    let receiver = Arc::new(receiver);
+    std::thread::spawn({
+        let receiver = Arc::clone(&receiver);
+        move || read_terminal(&terminal, &receiver)
+    });
     println!(
         "Receiving on port {} (screen {}x{}, crossing back: {}). Ctrl+C stops and releases \
          everything.",
@@ -467,6 +531,46 @@ fn receive(args: &[String]) -> Result<(), String> {
     let ticking = Arc::clone(&receiver);
     std::thread::spawn(move || ticking.run_ticks());
     receiver.serve(listener).map_err(|e| e.to_string())
+}
+
+/// The clipboard portal, if a paired device may use this clipboard (D-36). The first time,
+/// GNOME asks in a dialog; the token it gives back is saved privately so it doesn't ask again.
+/// Failing here only turns the clipboard off: input still works.
+#[cfg(target_os = "linux")]
+fn start_clipboard(
+    dir: &std::path::Path,
+    store: &gremlan_trust::TrustStore,
+) -> Option<Box<dyn gremlan_clipboard::Clipboard>> {
+    use gremlan_clipboard::PortalClipboard;
+    use gremlan_trust::{files, Capability};
+
+    let wanted = store.devices().any(|(_, device)| {
+        device.capabilities.allows(Capability::ClipboardIn)
+            || device.capabilities.allows(Capability::ClipboardOut)
+    });
+    if !wanted {
+        return None;
+    }
+    let path = dir.join("clipboard-token");
+    let token = files::load_private_text(&path, 4096).ok();
+    if token.is_none() {
+        println!("Clipboard: allow gremLAN in the dialog on this screen (asked once).");
+    }
+    match PortalClipboard::start(token.as_deref().map(str::trim)) {
+        Ok(started) => {
+            if let Some(token) = started.restore_token {
+                if let Err(error) = files::save_private_text(&path, &token) {
+                    eprintln!("(could not save the clipboard permission: {error})");
+                }
+            }
+            println!("Clipboard: shared with the devices allowed it.");
+            Some(Box::new(started.clipboard))
+        }
+        Err(error) => {
+            eprintln!("Clipboard off: {error}");
+            None
+        }
+    }
 }
 
 /// The first connected display's preferred mode, from the kernel (`/sys/class/drm`). This is the

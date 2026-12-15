@@ -1,0 +1,332 @@
+//! The Linux clipboard through the desktop portal (D-36): a RemoteDesktop session with no
+//! devices (`types 0`) and the Clipboard interface. Works on GNOME's Wayland, which offers no
+//! other way for a background program to use the clipboard. Proven by the probe in
+//! docs/TEST_MATRIX.md.
+//!
+//! Setting up asks the user once, in GNOME's own dialog. The portal can return a restore token
+//! so later starts skip the dialog; the caller saves it privately and passes it back.
+//!
+//! A thread (`serve`) answers paste requests for text this machine offered, and follows who
+//! owns the clipboard and what formats they offer. `read` uses that to skip secret copies
+//! without reading them (`offer::is_secret`).
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
+
+use gremlan_proto::MAX_CLIPBOARD_BYTES;
+use zbus::export::futures_core::Stream;
+use zbus::proxy::SignalStream;
+use zbus::{block_on, Connection, OwnedFd, OwnedObjectPath, OwnedVariant, Proxy, Variant};
+
+use crate::offer::{is_secret, text_format, SECRET_FORMAT, TEXT_FORMATS};
+use crate::{Clipboard, Copied};
+
+const DEST: &str = "org.freedesktop.portal.Desktop";
+const PATH: &str = "/org/freedesktop/portal/desktop";
+const REMOTE_DESKTOP: &str = "org.freedesktop.portal.RemoteDesktop";
+const CLIPBOARD: &str = "org.freedesktop.portal.Clipboard";
+
+/// How long the copying program may take to hand over its text.
+const READ_LIMIT: Duration = Duration::from_secs(2);
+
+/// Keep the permission until the user revokes it (portal `persist_mode` 2).
+const PERSIST_UNTIL_REVOKED: u32 = 2;
+
+pub struct PortalClipboard {
+    clipboard: Proxy<'static>,
+    session: OwnedObjectPath,
+    offer: Arc<Mutex<Offer>>,
+    // Closing the connection closes the session.
+    _connection: Connection,
+}
+
+/// What the clipboard holds, as far as this machine knows.
+#[derive(Debug, Default)]
+struct Offer {
+    /// this machine owns the clipboard (it last wrote it)
+    ours: bool,
+    /// the text this machine offers, while `ours`
+    text: Option<String>,
+    /// the formats the current owner offers; `None` until the first change is seen
+    formats: Option<Vec<String>>,
+}
+
+/// A started portal clipboard and the token that skips the dialog next time, if the portal
+/// gave one.
+pub struct Started {
+    pub clipboard: PortalClipboard,
+    pub restore_token: Option<String>,
+}
+
+impl PortalClipboard {
+    /// Set up the session. Without a valid `restore_token` this waits for the user to answer
+    /// GNOME's dialog.
+    pub fn start(restore_token: Option<&str>) -> Result<Started, String> {
+        block_on(start(restore_token)).map_err(|e| format!("clipboard portal: {e}"))
+    }
+
+    /// The bytes of `format`, at most one more than the clipboard limit.
+    fn read_format(&self, format: &str) -> Result<Vec<u8>, String> {
+        let fd: OwnedFd = block_on(
+            self.clipboard
+                .call("SelectionRead", &(&self.session, format)),
+        )
+        .map_err(|e| e.to_string())?;
+        let file = std::fs::File::from(std::os::fd::OwnedFd::from(fd));
+        // The copying program writes into a pipe; if it never finishes, give up rather than
+        // hang the connection that asked. The thread ends when the program closes its end.
+        let (done, result) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let read = file
+                .take(MAX_CLIPBOARD_BYTES as u64 + 1)
+                .read_to_end(&mut bytes);
+            let _ = done.send(read.map(|_| bytes));
+        });
+        result
+            .recv_timeout(READ_LIMIT)
+            .map_err(|_| "the copying program did not hand over the clipboard in time".to_string())?
+            .map_err(|e| e.to_string())
+    }
+}
+
+impl Clipboard for PortalClipboard {
+    fn read(&mut self) -> Result<Copied, String> {
+        let (ours, text, formats) = {
+            let offer = self.offer.lock().unwrap_or_else(|p| p.into_inner());
+            (offer.ours, offer.text.clone(), offer.formats.clone())
+        };
+        if ours {
+            return Ok(Copied {
+                text,
+                ..Copied::default()
+            });
+        }
+        let (secret, format) = match &formats {
+            Some(offered) => (is_secret(offered), text_format(offered)),
+            // A copy from before this session started: ask for the mark directly.
+            None => (
+                self.read_format(SECRET_FORMAT).is_ok_and(|v| !v.is_empty()),
+                Some(TEXT_FORMATS[0]),
+            ),
+        };
+        if secret {
+            return Ok(Copied {
+                sensitive: true,
+                ..Copied::default()
+            });
+        }
+        let text = match format {
+            Some(format) => Some(String::from_utf8_lossy(&self.read_format(format)?).into_owned()),
+            None => None,
+        };
+        Ok(Copied {
+            text,
+            ..Copied::default()
+        })
+    }
+
+    fn write(&mut self, text: &str) -> Result<(), String> {
+        {
+            let mut offer = self.offer.lock().unwrap_or_else(|p| p.into_inner());
+            offer.text = Some(text.to_owned());
+        }
+        let mut options: HashMap<&str, Variant<'_>> = HashMap::new();
+        options.insert("mime_types", Variant::from(TEXT_FORMATS.to_vec()));
+        block_on(
+            self.clipboard
+                .call::<_, _, ()>("SetSelection", &(&self.session, options)),
+        )
+        .map_err(|e| e.to_string())
+    }
+}
+
+async fn next<S: Stream + Unpin>(stream: &mut S) -> Option<S::Item> {
+    std::future::poll_fn(|cx| Pin::new(&mut *stream).poll_next(cx)).await
+}
+
+/// A fresh token for a portal request or session (letters, digits and `_` only).
+fn token() -> String {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    format!(
+        "gremlan_{}_{}",
+        std::process::id(),
+        COUNT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+fn failure(message: impl Into<String>) -> zbus::Error {
+    zbus::Error::Failure(message.into())
+}
+
+/// A portal request: subscribe to its `Response` before calling, or the answer can be missed.
+async fn subscribe(connection: &Connection, token: &str) -> zbus::Result<SignalStream<'static>> {
+    let sender = connection
+        .unique_name()
+        .ok_or_else(|| failure("no bus name"))?
+        .as_str()
+        .trim_start_matches(':')
+        .replace('.', "_");
+    let path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
+    let request = Proxy::new(connection, DEST, path, "org.freedesktop.portal.Request").await?;
+    request.receive_signal("Response").await
+}
+
+/// The request's results if the user (or portal) said yes.
+async fn answer(
+    stream: &mut SignalStream<'static>,
+    step: &str,
+) -> zbus::Result<HashMap<String, OwnedVariant>> {
+    let message = next(stream)
+        .await
+        .ok_or_else(|| failure(format!("{step}: no answer")))?;
+    let (code, results): (u32, HashMap<String, OwnedVariant>) = message.body().deserialize()?;
+    match code {
+        0 => Ok(results),
+        1 => Err(failure(format!("{step}: refused in the dialog"))),
+        _ => Err(failure(format!("{step}: failed (code {code})"))),
+    }
+}
+
+async fn start(restore_token: Option<&str>) -> zbus::Result<Started> {
+    let connection = Connection::session().await?;
+    let remote = Proxy::new(&connection, DEST, PATH, REMOTE_DESKTOP).await?;
+    let clipboard = Proxy::new(&connection, DEST, PATH, CLIPBOARD).await?;
+
+    let handle = token();
+    let mut waiting = subscribe(&connection, &handle).await?;
+    let session_token = token();
+    let mut options: HashMap<&str, Variant<'_>> = HashMap::new();
+    options.insert("handle_token", Variant::from(handle.as_str()));
+    options.insert(
+        "session_handle_token",
+        Variant::from(session_token.as_str()),
+    );
+    let _: OwnedObjectPath = remote.call("CreateSession", &(options,)).await?;
+    let results = answer(&mut waiting, "CreateSession").await?;
+    let session_text: String = results
+        .get("session_handle")
+        .cloned()
+        .ok_or_else(|| failure("CreateSession: no session"))?
+        .try_into()?;
+    let session = OwnedObjectPath::try_from(session_text)?;
+
+    let none: HashMap<&str, Variant<'_>> = HashMap::new();
+    let _: () = clipboard
+        .call("RequestClipboard", &(&session, none))
+        .await?;
+
+    let handle = token();
+    let mut waiting = subscribe(&connection, &handle).await?;
+    let mut options: HashMap<&str, Variant<'_>> = HashMap::new();
+    options.insert("handle_token", Variant::from(handle.as_str()));
+    options.insert("types", Variant::from(0u32));
+    options.insert("persist_mode", Variant::from(PERSIST_UNTIL_REVOKED));
+    if let Some(restore) = restore_token {
+        options.insert("restore_token", Variant::from(restore));
+    }
+    let _: OwnedObjectPath = remote.call("SelectDevices", &(&session, options)).await?;
+    answer(&mut waiting, "SelectDevices").await?;
+
+    // Subscribe before Start, so no clipboard change after it is missed.
+    let events = clipboard.receive_all_signals().await?;
+
+    let handle = token();
+    let mut waiting = subscribe(&connection, &handle).await?;
+    let mut options: HashMap<&str, Variant<'_>> = HashMap::new();
+    options.insert("handle_token", Variant::from(handle.as_str()));
+    let _: OwnedObjectPath = remote.call("Start", &(&session, "", options)).await?;
+    let results = answer(&mut waiting, "Start").await?;
+    let enabled = results
+        .get("clipboard_enabled")
+        .and_then(|value| bool::try_from(value.clone()).ok())
+        .unwrap_or(false);
+    if !enabled {
+        return Err(failure("Start: the clipboard was not allowed"));
+    }
+    let restore_token = results
+        .get("restore_token")
+        .and_then(|value| String::try_from(value.clone()).ok());
+
+    let offer = Arc::new(Mutex::new(Offer::default()));
+    std::thread::Builder::new()
+        .name("gremlan-clipboard".into())
+        .spawn({
+            let (clipboard, session, offer) =
+                (clipboard.clone(), session.clone(), Arc::clone(&offer));
+            move || {
+                if let Err(error) = block_on(serve(clipboard, session, offer, events)) {
+                    eprintln!("clipboard portal stopped: {error}");
+                }
+            }
+        })
+        .map_err(|e| failure(e.to_string()))?;
+
+    Ok(Started {
+        clipboard: PortalClipboard {
+            clipboard,
+            session,
+            offer,
+            _connection: connection,
+        },
+        restore_token,
+    })
+}
+
+/// Answer paste requests for our text; follow who owns the clipboard and what it offers.
+async fn serve(
+    clipboard: Proxy<'static>,
+    session: OwnedObjectPath,
+    offer: Arc<Mutex<Offer>>,
+    mut events: SignalStream<'static>,
+) -> zbus::Result<()> {
+    while let Some(message) = next(&mut events).await {
+        let header = message.header();
+        match header.member().map(|member| member.as_str()) {
+            Some("SelectionTransfer") => {
+                let (from, _format, serial): (OwnedObjectPath, String, u32) =
+                    message.body().deserialize()?;
+                if from != session {
+                    continue;
+                }
+                let text = offer.lock().unwrap_or_else(|p| p.into_inner()).text.clone();
+                let fd: OwnedFd = clipboard
+                    .call("SelectionWrite", &(&session, serial))
+                    .await?;
+                let mut file = std::fs::File::from(std::os::fd::OwnedFd::from(fd));
+                let written = text.is_some_and(|text| file.write_all(text.as_bytes()).is_ok());
+                drop(file);
+                let _: () = clipboard
+                    .call("SelectionWriteDone", &(&session, serial, written))
+                    .await?;
+            }
+            Some("SelectionOwnerChanged") => {
+                let (from, options): (OwnedObjectPath, HashMap<String, OwnedVariant>) =
+                    message.body().deserialize()?;
+                if from != session {
+                    continue;
+                }
+                let ours = options
+                    .get("session_is_owner")
+                    .and_then(|value| bool::try_from(value.clone()).ok())
+                    .unwrap_or(false);
+                let formats = options
+                    .get("mime_types")
+                    .and_then(|value| Vec::<String>::try_from(value.clone()).ok())
+                    .unwrap_or_default();
+                let mut offer = offer.lock().unwrap_or_else(|p| p.into_inner());
+                offer.ours = ours;
+                offer.formats = Some(formats);
+                if !ours {
+                    offer.text = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}

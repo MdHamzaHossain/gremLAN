@@ -27,7 +27,7 @@ and every security rule has been broken on purpose once to see a test fail.
 | Pairing by a 6-digit code compared on both screens; device keys pinned | Built, tested over local TCP |
 | Per-device permissions (input, clipboard, files, each separate) and a time-limited input grant | Built, tested |
 | "Controlled by <device>" shown on the laptop; no input while it is locked | Built; lock state and notification checked on the T490s |
-| Shared clipboard (text, manual hotkey, automatic opt-in) | In progress: rules and permissions built and tested; PC clipboard built; laptop clipboard next |
+| Shared clipboard (text, manual hotkey, automatic opt-in) | Built; rules tested; not yet run between the machines |
 | Send files and browse a shared folder | Planned |
 | Connect by IP address when discovery is blocked | Planned |
 

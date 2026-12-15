@@ -73,6 +73,18 @@ pub fn load_store(path: &Path) -> Result<TrustStore, FileError> {
     TrustStore::from_text(&text).map_err(FileError::Store)
 }
 
+/// Save a small private text, such as the clipboard portal's restore token, the same way as
+/// the key: owner-only, never half written.
+pub fn save_private_text(path: &Path, text: &str) -> Result<(), FileError> {
+    write_private(path, text.as_bytes())
+}
+
+/// Read a private text saved with `save_private_text`, refusing it if others could read it or
+/// it is over `limit` bytes.
+pub fn load_private_text(path: &Path, limit: u64) -> Result<String, FileError> {
+    read_private(path, limit)
+}
+
 /// Whether only the owner can read or write `path` (see the module notes per platform).
 pub fn is_private(path: &Path) -> Result<bool, FileError> {
     platform::is_private(path).map_err(|error| io_error(path, error))

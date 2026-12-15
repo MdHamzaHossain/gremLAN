@@ -9,6 +9,11 @@ use std::time::{Duration, Instant};
 
 use gremlan_proto::{Control, NoClipboard, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_CHUNK};
 
+pub mod offer;
+#[cfg(target_os = "linux")]
+mod portal;
+#[cfg(target_os = "linux")]
+pub use portal::{PortalClipboard, Started};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
