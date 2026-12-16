@@ -6,6 +6,7 @@ members = [
     "gremlan-trust",
     "gremlan-clipboard",
     "gremlan-files",
+    "gremlan-app",
 ]
 
 [package]

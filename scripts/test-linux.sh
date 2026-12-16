@@ -29,7 +29,8 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 
 cd "$root"
-cargo test --workspace --target x86_64-unknown-linux-musl --no-run --message-format=json \
+# The window (gremlan-app) is Windows-first and needs WebKitGTK on Linux (D-83): not built here.
+cargo test --workspace --exclude gremlan-app --target x86_64-unknown-linux-musl --no-run --message-format=json \
     2>/dev/null |
     python -c '
 import json, os, shutil, sys
