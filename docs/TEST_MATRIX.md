@@ -75,5 +75,10 @@ the docs (`FEATURES.md`) just don't repeat the gap.
 
 Conditions still to cover: Wi-Fi client isolation, blocked multicast, elevated windows and lock
 screen on the PC, keyboard layouts (including Bangla), sleep and resume.
+
+## The window (v2)
+
+| Screen | State |
+|---|---|
 | The window (gremlan-app): Home starts and stops control; Devices; Settings and the theme | tested on the PC, 2026-12-16 |
 | The window: Clipboard screen (per laptop, send to all) and Folder screen (list, download, upload) | not yet tried |
