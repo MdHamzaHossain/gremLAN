@@ -4,7 +4,6 @@ const call = (name, args) => window.__TAURI__.core.invoke(name, args);
 
 const TABS = ['Home', 'Devices', 'Pair', 'Clipboard', 'Folder', 'Settings'];
 const TERMINAL = {
-  Home: 'Controlling laptops runs in the terminal for now: gremlan control',
   Pair: 'Pairing runs in the terminal for now: gremlan pair <laptop-ip>',
   Clipboard: 'Clipboard sharing runs in the terminal for now: send, get, all send',
   Folder: 'Shared folders run in the terminal for now: ls, download, upload',
@@ -57,6 +56,7 @@ async function show(tab) {
   const label = TABS[tab];
   if (label === 'Devices') return drawDevices(screen);
   if (label === 'Settings') return drawSettings(screen);
+  if (label === 'Home') return drawHome(screen);
   screen.replaceChildren(el('div', { class: 'head' }, el('h2', {}, label)), el('p', { class: 'empty' }, TERMINAL[label]));
 }
 
@@ -117,5 +117,47 @@ function textControl(name, label, save) {
 }
 
 call('settings_get').then((v) => { state.values = v; applyTheme(); }).catch(() => {});
+// ---- Home: runs `gremlan control` as the terminal would (D-84)
+const run = { since: 0, lines: [], running: false, exit: null, timer: null };
+
+async function pollRun() {
+  const o = await call('run_poll', { since: run.since });
+  run.since = o.next; run.running = o.running; run.exit = o.exit;
+  run.lines.push(...o.lines);
+  if (run.lines.length > 500) run.lines.splice(0, run.lines.length - 500);
+  if (TABS[state.tab] === 'Home') paintRun();
+}
+function paintRun() {
+  const log = $('log'); if (!log) return;
+  const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 4;
+  log.textContent = run.lines.join('\n') + (run.exit ? '\n[' + run.exit + ']' : '');
+  if (stick) log.scrollTop = log.scrollHeight;
+  $('start').disabled = run.running; $('stop').disabled = !run.running;
+  document.querySelectorAll('[data-cmd]').forEach((b) => { b.disabled = !run.running; });
+  $('line').disabled = !run.running;
+  document.querySelector('.lamp').style.background = run.running ? 'var(--olive)' : 'var(--edge)';
+  document.querySelector('.strip span:last-child').textContent = run.running ? 'Controlling is running. The same as gremlan control in the terminal.' : 'Not connected.';
+}
+const typed = async (line) => { try { await call('run_send', { line }); } catch (e) { run.lines.push('! ' + e); paintRun(); } };
+
+async function drawHome(screen) {
+  let names = [];
+  try { const v = await call('settings_get'); names = v.layout === 'none' ? [] : v.layout.split(';').map((e) => e.trim().split('@')[0]).filter(Boolean); } catch (e) { /* the log shows it */ }
+  const cmd = (label, line) => el('button', { type: 'button', class: 'small', 'data-cmd': line, onclick: () => typed(line) }, label);
+  const input = el('input', { type: 'text', id: 'line', 'aria-label': 'Type a command', placeholder: 'e.g. all send, laptop-a ls', spellcheck: 'false' });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && input.value.trim()) { typed(input.value.trim()); input.value = ''; } });
+  screen.replaceChildren(
+    el('div', { class: 'head' }, el('h2', {}, 'Home')),
+    el('div', { class: 'actions' },
+      el('button', { type: 'button', class: 'big', id: 'start', onclick: async () => { run.lines = []; run.since = 0; run.exit = null; try { await call('run_start', { kind: 'control' }); } catch (e) { run.lines.push('! ' + e); } pollRun(); } }, 'Start controlling'),
+      el('button', { type: 'button', class: 'big off', id: 'stop', onclick: async () => { try { await call('run_stop'); } catch (e) { run.lines.push('! ' + e); } pollRun(); } }, 'Stop')),
+    el('div', { class: 'actions' }, cmd('Send clipboard to all', 'all send'), ...names.flatMap((n) => [cmd('Send to ' + n, n + ' send'), cmd('Get from ' + n, n + ' get')])),
+    el('pre', { class: 'log', id: 'log', 'aria-live': 'polite', 'aria-label': 'Output' }),
+    el('span', { class: 'line' }, input),
+    el('p', { class: 'note' }, 'Stop closes every connection and gives input back. The laptops keep receiving until they time out. Each laptop must run gremlan receive and allow control, as in the terminal.'));
+  paintRun();
+}
+setInterval(() => { pollRun().catch(() => {}); }, 400);
+
 drawTabs();
 show(1);

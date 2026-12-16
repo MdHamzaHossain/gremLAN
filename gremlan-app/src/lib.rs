@@ -81,3 +81,209 @@ pub fn devices_list(dir: &Path) -> Result<Devices, String> {
             .collect(),
     })
 }
+
+// ---------------- running control and receive (D-84)
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex};
+
+/// Most output lines kept; older ones are dropped.
+pub const MAX_LINES: usize = 2000;
+
+/// What the page gets when it asks for new output.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct Output {
+    pub lines: Vec<String>,
+    /// pass this back as `since` next time
+    pub next: usize,
+    pub running: bool,
+    /// how it ended, once it has
+    pub exit: Option<String>,
+}
+
+#[derive(Default)]
+struct Buffer {
+    lines: Vec<String>,
+    /// how many lines were dropped from the front
+    dropped: usize,
+    exit: Option<String>,
+}
+
+struct Running {
+    child: Child,
+    stdin: ChildStdin,
+}
+
+/// One child at a time: `gremlan control` or `gremlan receive`, run as the terminal would.
+#[derive(Default)]
+pub struct Runner {
+    running: Mutex<Option<Running>>,
+    buffer: Arc<Mutex<Buffer>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The terminal binary next to the window, as installed together.
+pub fn gremlan_binary() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let name = if cfg!(windows) {
+        "gremlan.exe"
+    } else {
+        "gremlan"
+    };
+    let path = exe.with_file_name(name);
+    path.is_file()
+        .then_some(path)
+        .ok_or_else(|| format!("{name} was not found next to the window"))
+}
+
+/// The only two things the window may run.
+pub fn subcommand(kind: &str) -> Result<&'static str, String> {
+    match kind {
+        "control" => Ok("control"),
+        "receive" => Ok("receive"),
+        other => Err(format!(
+            "the window can start control or receive, not {other}"
+        )),
+    }
+}
+
+impl Drop for Runner {
+    /// The window going away must never leave a control running with nobody to stop it.
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
+impl Runner {
+    /// The running child's process id, if any (for tests and diagnostics).
+    pub fn pid(&self) -> Option<u32> {
+        lock(&self.running).as_ref().map(|r| r.child.id())
+    }
+
+    /// Start `gremlan control` or `gremlan receive`: nothing else can be named.
+    pub fn start_gremlan(&self, kind: &str) -> Result<(), String> {
+        let subcommand = subcommand(kind)?;
+        self.start(&gremlan_binary()?, &[subcommand])
+    }
+
+    /// Start `program` with `args`, one at a time. Public so tests can use a stand-in program.
+    pub fn start(&self, program: &std::path::Path, args: &[&str]) -> Result<(), String> {
+        let mut running = lock(&self.running);
+        if let Some(current) = running.as_mut() {
+            if current
+                .child
+                .try_wait()
+                .map_err(|e| e.to_string())?
+                .is_none()
+            {
+                return Err("already running; stop it first".into());
+            }
+        }
+        *lock(&self.buffer) = Buffer::default();
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console pops up
+        }
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("could not start: {e}"))?;
+        let stdin = child.stdin.take().ok_or("no input pipe")?;
+        let mut readers = Vec::new();
+        if let Some(out) = child.stdout.take() {
+            readers.push(spawn_reader(out, Arc::clone(&self.buffer)));
+        }
+        if let Some(err) = child.stderr.take() {
+            readers.push(spawn_reader(err, Arc::clone(&self.buffer)));
+        }
+        *running = Some(Running { child, stdin });
+        Ok(())
+    }
+
+    /// Type one line, as in the terminal.
+    pub fn send(&self, line: &str) -> Result<(), String> {
+        let mut running = lock(&self.running);
+        let current = running.as_mut().ok_or("nothing is running")?;
+        if current
+            .child
+            .try_wait()
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {
+            return Err("it has ended".into());
+        }
+        if line.contains(['\n', '\r']) {
+            return Err("one line at a time".into());
+        }
+        writeln!(current.stdin, "{line}")
+            .and_then(|()| current.stdin.flush())
+            .map_err(|e| e.to_string())
+    }
+
+    /// End it. Its connections close and input comes back (the hooks end with the process).
+    pub fn stop(&self) -> Result<(), String> {
+        let mut running = lock(&self.running);
+        let mut current = running.take().ok_or("nothing is running")?;
+        let _ = current.child.kill();
+        let status = current.child.wait().map_err(|e| e.to_string())?;
+        let mut buffer = lock(&self.buffer);
+        buffer
+            .exit
+            .get_or_insert_with(|| format!("stopped ({status})"));
+        Ok(())
+    }
+
+    /// Output since line `since`, and whether it still runs.
+    pub fn poll(&self, since: usize) -> Output {
+        let mut running = lock(&self.running);
+        let mut ended = None;
+        if let Some(current) = running.as_mut() {
+            if let Ok(Some(status)) = current.child.try_wait() {
+                ended = Some(format!("ended ({status})"));
+            }
+        }
+        if ended.is_some() {
+            running.take();
+        }
+        let still = running.is_some();
+        let mut buffer = lock(&self.buffer);
+        if let Some(text) = ended {
+            buffer.exit.get_or_insert(text);
+        }
+        let total = buffer.dropped + buffer.lines.len();
+        let from = since.max(buffer.dropped) - buffer.dropped;
+        Output {
+            lines: buffer.lines[from.min(buffer.lines.len())..].to_vec(),
+            next: total,
+            running: still,
+            exit: buffer.exit.clone(),
+        }
+    }
+}
+
+fn spawn_reader(
+    stream: impl std::io::Read + Send + 'static,
+    buffer: Arc<Mutex<Buffer>>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        for line in BufReader::new(stream).lines().map_while(Result::ok) {
+            let mut buffer = lock(&buffer);
+            buffer.lines.push(line);
+            if buffer.lines.len() > MAX_LINES {
+                buffer.lines.remove(0);
+                buffer.dropped += 1;
+            }
+        }
+    })
+}

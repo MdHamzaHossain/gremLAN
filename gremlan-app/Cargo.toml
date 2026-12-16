@@ -5,6 +5,15 @@ description = "the gremLAN window: settings and devices, calling the same core a
 edition = "2021"
 license = "GPL-3.0-or-later"
 
+# A stand-in for `gremlan control` that the runner tests start; not part of the window.
+[[bin]]
+name = "echo_for_tests"
+path = "src/bin/echo_for_tests.rs"
+
+[[bin]]
+name = "gremlan-app"
+path = "src/main.rs"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

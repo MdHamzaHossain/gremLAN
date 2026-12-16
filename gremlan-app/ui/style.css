@@ -5,7 +5,7 @@
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
 body{background:var(--bg);color:var(--ink);font-family:B612,system-ui,sans-serif;font-size:13px}
-.window{height:100vh;display:flex;flex-direction:column}
+.window{height:100vh;display:flex;flex-direction:column;clip-path:polygon(0 0,calc(100% - 56px) 0,calc(100% - 56px) 12px,calc(100% - 38px) 12px,calc(100% - 38px) 26px,100% 26px,100% 100%,0 100%)}
 header{height:52px;flex:none;display:flex;align-items:center;gap:10px;padding:0 16px}
 h1{margin:0;font-family:'Big Shoulders Stencil',Impact,sans-serif;font-weight:800;font-size:26px;line-height:1;color:var(--oink)}
 h2{margin:0;font-family:'Big Shoulders Stencil',Impact,sans-serif;font-weight:700;font-size:24px;color:var(--oink)}
@@ -38,3 +38,8 @@ input[type=text]{font:inherit;font-family:'B612 Mono',ui-monospace,monospace;fon
 ul.devices{list-style:none;margin:0;padding:0;border-top:1px solid var(--rule)}
 ul.devices li{padding:9px 6px;border-bottom:1px solid var(--rule)}
 .empty{padding:16px 6px;color:var(--mute);line-height:1.5}
+.log{flex:1;min-height:0;overflow:auto;margin:0;padding:8px;background:var(--well);border:1px solid var(--edge);border-radius:3px;font-family:'B612 Mono',ui-monospace,monospace;font-size:11px;line-height:1.45;white-space:pre-wrap;word-break:break-all}
+.actions{display:flex;flex-wrap:wrap;gap:6px}
+.big{border:1.5px solid var(--ink);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:3px;font:inherit;font-weight:700;cursor:pointer}
+.big.off{background:transparent;color:var(--ink)}
+.big:disabled,.small:disabled{opacity:.45;cursor:default}
