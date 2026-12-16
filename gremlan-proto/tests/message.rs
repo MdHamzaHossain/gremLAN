@@ -267,3 +267,12 @@ fn extending_is_one_byte_and_strict() {
     assert_eq!(bytes, [0x4e]);
     assert!(Message::decode(&[0x4e, 0]).is_err());
 }
+
+/// D-61: `Asking` is one byte, type 0x4f; anything after it is refused.
+#[test]
+fn asking_is_one_byte_and_strict() {
+    round_trip(Message::Control(Control::Asking));
+    let bytes = Message::Control(Control::Asking).encode().unwrap();
+    assert_eq!(bytes, [0x4f]);
+    assert!(Message::decode(&[0x4f, 0]).is_err());
+}

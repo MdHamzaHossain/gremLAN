@@ -16,8 +16,12 @@
 //! back here at once (keys released, the PC's input refused), but the connection stays open for
 //! the extend window: the PC is told `Extending`, and this machine's user is asked whether to
 //! extend. Yes gives a new grant (`Granted`); no, or the window passing, sends `Ended`. The PC's
-//! input is refused while asking, and the answer needs a code shown only then
-//! (`extend_answer`), so the PC can't answer for the user, not even with text typed before.
+//! input is refused while asking, and the answer needs a code shown only then (`code_answer`),
+//! so the PC can't answer for the user, not even with text typed before.
+//!
+//! Asking while someone controls (D-61): the device holding the grant (or waiting to extend)
+//! is never asked about again, since its keys could answer. Another device asking pauses
+//! everyone's input for the question (`Asking` to the controller), which then needs a code.
 //!
 //! Clipboard (D-36), decided here for this machine's clipboard:
 //! - text is written only from a device with `clipboard-in`, never while locked;
@@ -81,8 +85,15 @@ pub const MAX_FOLDER_CONNECTIONS: usize = 4;
 /// The user is warned this long before a grant runs out (half the grant, if that is shorter).
 pub const WARN_BEFORE: Duration = Duration::from_secs(60);
 
-/// Longest extension the user can type, in minutes (the same as a first grant).
-pub const MAX_EXTEND_MINUTES: u64 = 480;
+/// Longest grant or extension the user can type with a code, in minutes (8 hours).
+pub const MAX_ANSWER_MINUTES: u64 = 480;
+
+/// Tries at a code before the answer counts as no (Hamza, D-61).
+pub const CODE_TRIES: u32 = 3;
+
+/// How long a question asked while another device controls this machine may pause that
+/// device's input (D-61); the asking PC gives up at the same time (`controller::ANSWER_TIMEOUT`).
+pub const GUARDED_WAIT: Duration = Duration::from_secs(120);
 
 /// Where input goes on this machine (uinput on Linux, a recorder in tests).
 pub trait Injector: Send {
@@ -98,8 +109,17 @@ pub trait GrantPrompt: Send + Sync {
     /// answer `None` as soon as `still_wanted` turns false (the window passed, the device
     /// disconnected, or another was granted). The device's input is refused meanwhile, but it
     /// may have typed into this terminal before: only an answer it can't know in advance may
-    /// count (`extend_code`, `extend_answer`). Unless implemented, never extends.
+    /// count (`fresh_code`, `ask_with_code`). Unless implemented, never extends.
     fn ask_extend(&self, device_name: &str, still_wanted: &dyn Fn() -> bool) -> Option<Duration> {
+        let _ = (device_name, still_wanted);
+        None
+    }
+
+    /// `device_name` asks while another device controls this machine (or waits to extend), so
+    /// that one could type into this terminal (D-61): only an answer it can't know in advance
+    /// may count (`fresh_code`, `ask_with_code`). Everyone's input is refused meanwhile. Stop
+    /// and answer `None` once `still_wanted` turns false. Unless implemented, never allows.
+    fn ask_guarded(&self, device_name: &str, still_wanted: &dyn Fn() -> bool) -> Option<Duration> {
         let _ = (device_name, still_wanted);
         None
     }
@@ -152,6 +172,8 @@ pub struct Receiver {
     refusal_pause: Duration,
     /// how long the user may extend a grant that ran out; zero never asks (D-58)
     extend_window: Duration,
+    /// how long a question asked while someone controls may pause input (D-61)
+    guarded_wait: Duration,
 }
 
 /// A folder another machine offered: ask it things with `Receiver::ask_folder`.
@@ -199,6 +221,8 @@ struct State {
     extending: Option<Extending>,
     /// numbers each extend question, so an old one can tell it's over
     asks: u64,
+    /// questions up about another device while one controls: input is refused meanwhile (D-61)
+    guarded: u32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -236,6 +260,7 @@ impl Receiver {
                 warning: None,
                 extending: None,
                 asks: 0,
+                guarded: 0,
             }),
             next_session: AtomicU64::new(1),
             receive_timeout: RECEIVE_TIMEOUT,
@@ -251,7 +276,15 @@ impl Receiver {
             refused: Mutex::new(HashMap::new()),
             refusal_pause: REFUSAL_PAUSE,
             extend_window: crate::settings::DEFAULT_EXTEND_WINDOW,
+            guarded_wait: GUARDED_WAIT,
         }
+    }
+
+    /// How long a question asked while someone controls may pause input (`GUARDED_WAIT`
+    /// unless set; tests use a short one).
+    pub fn with_guarded_wait(mut self, wait: Duration) -> Self {
+        self.guarded_wait = wait;
+        self
     }
 
     /// How long the user may extend a grant that ran out (this machine's `extend-window`);
@@ -834,8 +867,17 @@ impl Receiver {
     /// Returns true if this was a `Leave` that was let through (the controller crossed back).
     fn on_input(self: &Arc<Self>, peer: PublicKey, session: SessionId, event: Event) -> bool {
         let mut state = self.lock_state();
-        let mut before = state.gate.grant_holder();
         let now = Instant::now();
+        // The user is answering about another device (D-61): nothing gets through that could
+        // type the answer. Giving up control (`Leave`, `ReleaseAll`) still does.
+        if state.guarded > 0 && !matches!(event, Event::Leave | Event::ReleaseAll) {
+            let holder = state.gate.granted(now).map(|(_, holder, _)| holder);
+            if matches!(event, Event::Enter { .. }) && holder == Some(session) {
+                queue(&state, session, Control::Asking);
+            }
+            return false;
+        }
+        let mut before = state.gate.grant_holder();
         let left = match state.gate.decide(&self.store, peer, session, event, now) {
             Decision::Inject(event) => {
                 if let Err(error) = state.injector.inject(event) {
@@ -891,6 +933,10 @@ impl Receiver {
     }
 
     fn on_request(&self, peer: PublicKey, session: SessionId) -> Result<(), String> {
+        if let Some(reply) = self.already_asked(peer, session) {
+            queue(&self.lock_state(), session, reply);
+            return Ok(());
+        }
         let name = self
             .store
             .device(&peer)
@@ -903,7 +949,14 @@ impl Receiver {
         };
         let answer = if self.store.allows(&peer, Capability::Input) && !paused {
             // Asked without holding the state lock: the user may take a while.
-            let answer = self.prompt.ask(&name);
+            let answer = if self.start_guarded() {
+                let until = Instant::now() + self.guarded_wait;
+                let answer = self.prompt.ask_guarded(&name, &|| Instant::now() < until);
+                self.lock_state().guarded -= 1;
+                answer
+            } else {
+                self.prompt.ask(&name)
+            };
             if answer.is_none() {
                 lock_any(&self.refused).insert(peer, Instant::now());
             }
@@ -920,6 +973,52 @@ impl Receiver {
         self.after_change(&mut state, before);
         queue(&state, session, reply);
         Ok(())
+    }
+
+    /// D-61 (Copilot D57-2): a device that holds the grant, or waits for an extension, is not
+    /// asked about again: its own keys could answer an ordinary question. Its own session hears
+    /// what it already has; another of its connections is refused.
+    fn already_asked(&self, peer: PublicKey, session: SessionId) -> Option<Control> {
+        let state = self.lock_state();
+        if let Some((holder, holder_session, left)) = state.gate.granted(Instant::now()) {
+            if holder == peer {
+                return Some(if holder_session == session {
+                    let seconds = left.as_secs() + u64::from(left.subsec_nanos() > 0);
+                    Control::Granted {
+                        seconds: seconds.clamp(1, u64::from(u32::MAX)) as u32,
+                    }
+                } else {
+                    Control::Ended
+                });
+            }
+        }
+        let waiting = state.extending.map(|waiting| waiting.session)?;
+        (state.peers.get(&waiting) == Some(&peer)).then(|| {
+            if waiting == session {
+                Control::Extending
+            } else {
+                Control::Ended
+            }
+        })
+    }
+
+    /// Before asking about a device: if another one controls this machine (or waits to extend),
+    /// pause everyone's input until the answer, release held keys, and tell the controller to
+    /// take input back. Returns true if so: the question must then need a code (D-61).
+    fn start_guarded(&self) -> bool {
+        let mut state = self.lock_state();
+        let granted = state.gate.granted(Instant::now());
+        if granted.is_none() && state.extending.is_none() {
+            return false;
+        }
+        state.guarded += 1;
+        if state.gate.controller().is_some() {
+            release_all(&mut state);
+        }
+        if let Some((_, holder, _)) = granted {
+            queue(&state, holder, Control::Asking);
+        }
+        true
     }
 
     /// After anything that may change who is in control: tell a session that lost its grant
@@ -948,10 +1047,11 @@ impl Receiver {
     }
 }
 
-/// A fresh code for the extend question (D-58), 10 to 99. Made when the question is asked,
-/// after the PC's input was cut off, so the PC can't have typed it in advance. From the
-/// standard library's randomly keyed hasher: not for secrets, but unknowable to another machine.
-pub fn extend_code() -> u8 {
+/// A fresh code for a question the controlling device must not answer (D-58, D-61), 1000 to
+/// 9999. Made when the question is asked, after that device's input was cut off, so it can't
+/// have typed it in advance. From the standard library's randomly keyed hasher: not for secrets,
+/// but unknowable to another machine.
+pub fn fresh_code() -> u16 {
     use std::hash::{BuildHasher, Hasher};
 
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
@@ -959,28 +1059,58 @@ pub fn extend_code() -> u8 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
     hasher.write_u128(since_epoch.as_nanos());
-    10 + (hasher.finish() % 90) as u8
+    1000 + (hasher.finish() % 9000) as u16
 }
 
-/// The user's answer to the extend question: `<code>` extends by 1 hour, `<code> <minutes>` by
-/// that many (1 to `MAX_EXTEND_MINUTES`). Anything else is no, including a line that only
-/// starts or ends right: text the PC typed before the question would be part of the line.
-pub fn extend_answer(line: &str, code: u8) -> Option<Duration> {
+/// One typed answer to a code question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeAnswer {
+    /// the code, for this long
+    Yes(Duration),
+    /// Enter alone, or `n`
+    No,
+    /// anything else: try again
+    Wrong,
+}
+
+/// `<code>` allows 1 hour, `<code> <minutes>` that many (1 to `MAX_ANSWER_MINUTES`). Enter
+/// alone or `n` is no; anything else is wrong, including a line that only starts or ends right:
+/// text the PC typed before the question would be part of the line.
+pub fn code_answer(line: &str, code: u16) -> CodeAnswer {
+    let line = line.trim();
+    if line.is_empty() || line.eq_ignore_ascii_case("n") || line.eq_ignore_ascii_case("no") {
+        return CodeAnswer::No;
+    }
     let mut words = line.split_whitespace();
-    if words.next()? != code.to_string() {
-        return None;
+    if words.next() != Some(code.to_string().as_str()) {
+        return CodeAnswer::Wrong;
     }
     let minutes = match words.next() {
-        None => 60,
+        None => Some(60),
         Some(number) => number
             .parse::<u64>()
             .ok()
-            .filter(|minutes| (1..=MAX_EXTEND_MINUTES).contains(minutes))?,
+            .filter(|minutes| (1..=MAX_ANSWER_MINUTES).contains(minutes)),
     };
-    if words.next().is_some() {
-        return None;
+    match (minutes, words.next()) {
+        (Some(minutes), None) => CodeAnswer::Yes(Duration::from_secs(minutes * 60)),
+        _ => CodeAnswer::Wrong,
     }
-    Some(Duration::from_secs(minutes * 60))
+}
+
+/// Ask for `code` up to `CODE_TRIES` times. `ask` shows the question with the given note in
+/// front (empty, or "Wrong code.") and returns the typed line, or `None` if the question was
+/// withdrawn. A wrong code asks again; no, the last wrong try or a withdrawal is no.
+pub fn ask_with_code(code: u16, mut ask: impl FnMut(&str) -> Option<String>) -> Option<Duration> {
+    for tried in 0..CODE_TRIES {
+        let note = if tried == 0 { "" } else { "Wrong code. " };
+        match code_answer(&ask(note)?, code) {
+            CodeAnswer::Yes(duration) => return Some(duration),
+            CodeAnswer::No => return None,
+            CodeAnswer::Wrong => {}
+        }
+    }
+    None
 }
 
 fn lock_any<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

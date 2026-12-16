@@ -45,6 +45,7 @@ const TYPE_NO_CLIPBOARD: u8 = 0x4b;
 const TYPE_OPEN_FOLDER: u8 = 0x4c;
 const TYPE_LOCKED: u8 = 0x4d;
 const TYPE_EXTENDING: u8 = 0x4e;
+const TYPE_ASKING: u8 = 0x4f;
 
 /// The first control type byte; everything below is an input event.
 const FIRST_CONTROL_TYPE: u8 = TYPE_HELLO;
@@ -98,6 +99,10 @@ pub enum Control {
     /// back. The connection stays open while the receiver's user may extend it: `Granted`
     /// follows if they do, `Ended` if they don't or the window passes.
     Extending,
+    /// receiver to controller (D-61): another device asked for control, and this machine's user
+    /// is answering, so input is refused for now; take it back. `Ended` follows if the other
+    /// device is allowed; otherwise the controller may cross again.
+    Asking,
 }
 
 /// Why no clipboard text was sent.
@@ -173,6 +178,7 @@ impl Message {
                     }
                     Control::Locked => out.push(TYPE_LOCKED),
                     Control::Extending => out.push(TYPE_EXTENDING),
+                    Control::Asking => out.push(TYPE_ASKING),
                     Control::OpenFolder { yours } => {
                         out.push(TYPE_OPEN_FOLDER);
                         out.push(u8::from(*yours));
@@ -313,6 +319,10 @@ impl Message {
                 exact(1)?;
                 Control::Extending
             }
+            TYPE_ASKING => {
+                exact(1)?;
+                Control::Asking
+            }
             other => return Err(ProtocolError::UnknownEventType(other)),
         };
         control.validate()?;
@@ -389,7 +399,8 @@ impl Control {
             | Control::NoClipboard { .. }
             | Control::OpenFolder { .. }
             | Control::Locked
-            | Control::Extending => {}
+            | Control::Extending
+            | Control::Asking => {}
         }
         Ok(())
     }

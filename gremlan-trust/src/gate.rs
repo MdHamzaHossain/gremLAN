@@ -172,6 +172,13 @@ impl InputGate {
         self.grant.map(|grant| grant.session)
     }
 
+    /// The unexpired grant at `now`: its device, session and the time it has left.
+    pub fn granted(&self, now: Instant) -> Option<(PublicKey, SessionId, Duration)> {
+        self.grant
+            .filter(|grant| now < grant.expires)
+            .map(|grant| (grant.device, grant.session, grant.expires - now))
+    }
+
     /// Who controls this machine right now, for the on-screen indicator.
     pub fn controlled_by(&self) -> Option<PublicKey> {
         self.controller.map(|(device, _)| device)

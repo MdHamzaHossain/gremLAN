@@ -204,9 +204,20 @@ fn the_laptops_extending_and_new_grant_are_passed_on() {
         &mut messages,
         &store,
         &mut clipboard,
-        vec![Control::Extending, Control::Granted { seconds: 1800 }],
+        vec![
+            Control::Extending,
+            Control::Granted { seconds: 1800 },
+            Control::Asking,
+        ],
     );
-    assert_eq!(said, [FromLaptop::Extending, FromLaptop::Granted(1800)]);
+    assert_eq!(
+        said,
+        [
+            FromLaptop::Extending,
+            FromLaptop::Granted(1800),
+            FromLaptop::Asking
+        ]
+    );
     let request = Message::Control(Control::RequestInput).encode().unwrap();
     assert!(messages.on_message(&request, &store, None).is_err());
 }

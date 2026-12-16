@@ -412,3 +412,15 @@ fn an_expired_grant_has_no_session_even_before_the_tick() {
     assert_eq!(gate.grant_session(t0 + MINUTE), Some(S1));
     assert_eq!(gate.grant_session(t0 + 10 * MINUTE), None);
 }
+
+/// D-61: the receiver asks who holds the grant, and for how long, to refuse a holder's request
+/// without asking the user again.
+#[test]
+fn granted_tells_the_holder_and_the_time_left_until_expiry() {
+    let (gate, _store, device, now) = in_control();
+    let (holder, session, left) = gate.granted(now).unwrap();
+    assert_eq!((holder, session), (device, S1));
+    assert!(left > Duration::ZERO);
+    assert_eq!(gate.granted(now + left), None, "gone at expiry");
+    assert_eq!(InputGate::new().granted(now), None);
+}

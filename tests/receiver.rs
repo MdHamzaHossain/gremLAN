@@ -88,10 +88,50 @@ impl ExtendAnswers {
     }
 }
 
-struct Answer(Option<Duration>, Arc<AtomicU32>, ExtendAnswers);
+/// The answer to "another device asks while one controls" (D-61), asked with a code: like the
+/// plain question, unless held or refused.
+#[derive(Clone, Default)]
+struct GuardedAnswers {
+    hold: Arc<AtomicBool>,
+    refuse: Arc<AtomicBool>,
+    asked: Arc<AtomicU32>,
+}
+
+impl GuardedAnswers {
+    /// Keep the question up until `release` (or until it is no longer wanted).
+    fn hold(&self) {
+        self.hold.store(true, Ordering::SeqCst);
+    }
+    fn release(&self) {
+        self.hold.store(false, Ordering::SeqCst);
+    }
+    fn refuse(&self) {
+        self.refuse.store(true, Ordering::SeqCst);
+    }
+}
+
+struct Answer(
+    Option<Duration>,
+    Arc<AtomicU32>,
+    ExtendAnswers,
+    GuardedAnswers,
+);
 impl GrantPrompt for Answer {
     fn ask(&self, _device_name: &str) -> Option<Duration> {
         self.1.fetch_add(1, Ordering::SeqCst);
+        self.0
+    }
+    fn ask_guarded(&self, _device_name: &str, still_wanted: &dyn Fn() -> bool) -> Option<Duration> {
+        self.3.asked.fetch_add(1, Ordering::SeqCst);
+        while self.3.hold.load(Ordering::SeqCst) {
+            if !still_wanted() {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if self.3.refuse.load(Ordering::SeqCst) {
+            return None;
+        }
         self.0
     }
     fn ask_extend(&self, _device_name: &str, still_wanted: &dyn Fn() -> bool) -> Option<Duration> {
@@ -196,6 +236,7 @@ struct Laptop {
     shown: Shown,
     clipboard: FakeClipboard,
     extend: ExtendAnswers,
+    guarded: GuardedAnswers,
 }
 
 struct Pc {
@@ -288,6 +329,7 @@ fn start_laptop_full(
     extend_window: Duration,
 ) -> Laptop {
     let extend = ExtendAnswers::default();
+    let guarded = GuardedAnswers::default();
     let recorder = Recorder::default();
     let asked = Arc::new(AtomicU32::new(0));
     let locked = Arc::new(AtomicBool::new(false));
@@ -298,13 +340,19 @@ fn start_laptop_full(
             store,
             (1920, 1080),
             Box::new(recorder.clone()),
-            Box::new(Answer(answer, Arc::clone(&asked), extend.clone())),
+            Box::new(Answer(
+                answer,
+                Arc::clone(&asked),
+                extend.clone(),
+                guarded.clone(),
+            )),
             Box::new(Lock(Arc::clone(&locked))),
             Box::new(shown.clone()),
         )
         .with_receive_timeout(Duration::from_millis(500))
         .with_refusal_pause(TEST_REFUSAL_PAUSE)
         .with_extend_window(extend_window)
+        .with_guarded_wait(Duration::from_millis(600))
         .with_edge_keys(edge_keys)
         .with_clipboard(
             Box::new(clipboard.clone()),
@@ -325,6 +373,7 @@ fn start_laptop_full(
         shown,
         clipboard,
         extend,
+        guarded,
     }
 }
 
@@ -622,8 +671,12 @@ fn a_second_granted_pc_ends_the_first_ones_control() {
     wait_until("first types", || laptop.recorder.injected() == [KEY_A]);
 
     let mut second = connect(&laptop, &second_pc).unwrap();
+    // D-61: asked with a code while the first controls; the first's input paused meanwhile
+    assert_eq!(laptop.guarded.asked.load(Ordering::SeqCst), 1);
+    assert_eq!(next_control(&mut first), Control::Asking);
     assert_eq!(next_control(&mut first), Control::Ended);
-    wait_until("first's keys released", || laptop.recorder.releases() == 1);
+    // released when the question started, and again when control passed
+    wait_until("first's keys released", || laptop.recorder.releases() >= 1);
     send_input(&mut first, MOVE);
     send_input(&mut second, ENTER);
     send_input(&mut second, MOVE);
@@ -1349,37 +1402,71 @@ fn with_no_window_an_expired_grant_ends_at_once() {
     assert_eq!(laptop.extend.asked.load(Ordering::SeqCst), 0);
 }
 
-/// Only the code shown with the question extends; text the PC typed before it (a bare number,
-/// half a line) gives no. Hamza chose this over a dependency to clear the line (D-58).
+/// Only the code shown with the question allows; text the PC typed before it (a bare number,
+/// half a line) doesn't. Hamza chose this over a dependency to clear the line (D-58); 4 digits
+/// (D-61).
 #[test]
 fn only_the_fresh_code_extends() {
-    let hour = Some(HOUR);
-    assert_eq!(receiver::extend_answer("47", 47), hour);
-    assert_eq!(receiver::extend_answer("  47  ", 47), hour);
+    use receiver::CodeAnswer::{No, Wrong, Yes};
+    let hour = Yes(HOUR);
+    assert_eq!(receiver::code_answer("4821", 4821), hour);
+    assert_eq!(receiver::code_answer("  4821  ", 4821), hour);
     assert_eq!(
-        receiver::extend_answer("47 30", 47),
-        Some(Duration::from_secs(30 * 60))
+        receiver::code_answer("4821 30", 4821),
+        Yes(Duration::from_secs(30 * 60))
     );
     assert_eq!(
-        receiver::extend_answer("47 480", 47),
-        Some(Duration::from_secs(480 * 60))
+        receiver::code_answer("4821 480", 4821),
+        Yes(Duration::from_secs(480 * 60))
     );
-    for refused in [
-        "", "y", "yes", "480", "48", "447", "4747", "47 0", "47 481", "47 30 1", "47x", "47 -5",
-        "n",
+    for no in ["", "  ", "n", "no", "N"] {
+        assert_eq!(receiver::code_answer(no, 4821), No, "{no:?}");
+    }
+    for wrong in [
+        "y",
+        "yes",
+        "480",
+        "4822",
+        "48211",
+        "14821",
+        "48214821",
+        "4821 0",
+        "4821 481",
+        "4821 30 1",
+        "4821x",
+        "4821 -5",
+        "47",
     ] {
-        assert_eq!(receiver::extend_answer(refused, 47), None, "{refused:?}");
+        assert_eq!(receiver::code_answer(wrong, 4821), Wrong, "{wrong:?}");
     }
 }
 
+/// Hamza (D-61): 3 tries. A wrong code asks again; the third wrong one, or Enter alone, is no.
 #[test]
-fn extend_codes_are_two_digits_and_vary() {
-    let codes: std::collections::HashSet<u8> = (0..200).map(|_| receiver::extend_code()).collect();
+fn the_code_gets_three_tries() {
+    let answers = |lines: &[&str]| {
+        let mut lines = lines.iter().map(|line| line.to_string());
+        let mut asked = 0;
+        let result = receiver::ask_with_code(4821, |_| {
+            asked += 1;
+            lines.next()
+        });
+        (result, asked)
+    };
+    assert_eq!(answers(&["1111", "2222", "4821"]), (Some(HOUR), 3));
+    assert_eq!(answers(&["1111", "2222", "3333", "4821"]), (None, 3));
+    assert_eq!(answers(&["1111", ""]), (None, 2));
+    assert_eq!(answers(&[]), (None, 1), "withdrawn");
+}
+
+#[test]
+fn codes_are_four_digits_and_vary() {
+    let codes: std::collections::HashSet<u16> = (0..200).map(|_| receiver::fresh_code()).collect();
     assert!(
-        codes.iter().all(|code| (10..=99).contains(code)),
+        codes.iter().all(|code| (1000..=9999).contains(code)),
         "{codes:?}"
     );
-    assert!(codes.len() > 20, "too few different codes: {codes:?}");
+    assert!(codes.len() > 150, "too few different codes: {codes:?}");
 }
 
 /// Copilot D57-3 (2026-12-16): an answer that arrives after the window, before the tick thread
@@ -1408,4 +1495,140 @@ fn an_answer_after_the_window_does_not_extend() {
     send_input(&mut granted, KEY_A); // notices the expiry: asks
     assert_eq!(next_control(&mut granted), Control::Extending);
     assert_eq!(next_control(&mut granted), Control::Ended);
+}
+
+// ---------------- asking while someone controls (D-61, Copilot D57-2)
+
+/// The PC holding the grant could answer an ordinary "allow?" with its own keys, so it can't
+/// ask again: it is told the time it has left, and the user isn't asked.
+#[test]
+fn a_pc_holding_the_grant_cannot_ask_again() {
+    let (laptop, pc) = setup(input_only(), Some(HOUR));
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    send(&mut granted, Message::Control(Control::RequestInput));
+    assert_eq!(
+        next_control(&mut granted),
+        Control::Granted { seconds: 3600 }
+    );
+    assert_eq!(laptop.asked.load(Ordering::SeqCst), 1, "asked again");
+    assert_eq!(laptop.guarded.asked.load(Ordering::SeqCst), 0);
+}
+
+/// Nor by a second connection.
+#[test]
+fn a_second_connection_from_the_controlling_pc_is_refused_without_asking() {
+    let (laptop, pc) = setup(input_only(), Some(HOUR));
+    let _granted = connect(&laptop, &pc).unwrap();
+    let error = connect(&laptop, &pc).err().unwrap();
+    assert!(error.contains("refused"), "{error}");
+    assert_eq!(laptop.asked.load(Ordering::SeqCst), 1);
+    assert_eq!(laptop.guarded.asked.load(Ordering::SeqCst), 0);
+}
+
+/// Nor while it waits to be extended: its own question is already up.
+#[test]
+fn a_pc_waiting_to_be_extended_cannot_ask_again() {
+    let (laptop, pc) = setup(input_only(), Some(HOUR));
+    laptop.extend.will(Extend::Wait);
+    let mut granted = connect(&laptop, &pc).unwrap();
+    laptop.receiver.tick(Instant::now() + HOUR);
+    assert_eq!(next_control(&mut granted), Control::Extending);
+    send(&mut granted, Message::Control(Control::RequestInput));
+    assert_eq!(next_control(&mut granted), Control::Extending);
+    assert_eq!(laptop.asked.load(Ordering::SeqCst), 1);
+    assert_eq!(laptop.guarded.asked.load(Ordering::SeqCst), 0);
+}
+
+fn two_pcs() -> (Laptop, Pc, Pc) {
+    let laptop_key = DeviceKey::generate().unwrap();
+    let first = pc_pinning(&laptop_key);
+    let second = pc_pinning(&laptop_key);
+    let mut store = TrustStore::new();
+    store.pair(first.key.public(), "PC", input_only()).unwrap();
+    store
+        .pair(second.key.public(), "other PC", input_only())
+        .unwrap();
+    (start_laptop(laptop_key, store, Some(HOUR)), first, second)
+}
+
+/// Another device asking while one controls: the controller's input stops for the whole
+/// question (so its keys can't answer it), it is told to take input back, and the question
+/// needs the code.
+#[test]
+fn another_device_asking_pauses_the_controllers_input_for_the_question() {
+    let (laptop, first_pc, second_pc) = two_pcs();
+    laptop.guarded.hold();
+    let mut first = connect(&laptop, &first_pc).unwrap();
+    send_input(&mut first, ENTER);
+    send_input(&mut first, KEY_A);
+    wait_until("key", || laptop.recorder.injected() == [KEY_A]);
+
+    let address = laptop.address;
+    let asking = std::thread::spawn(move || {
+        controller::request_control(address, &second_pc.key, &second_pc.store).map(|_| ())
+    });
+    assert_eq!(next_control(&mut first), Control::Asking);
+    wait_until("asked with the code", || {
+        laptop.guarded.asked.load(Ordering::SeqCst) == 1
+    });
+    assert_eq!(laptop.recorder.releases(), 1, "held keys released");
+    send_input(&mut first, KEY_A);
+    send_input(&mut first, MOVE);
+    send_input(&mut first, ENTER);
+    assert_eq!(next_control(&mut first), Control::Asking, "bounced again");
+    settle();
+    assert_eq!(
+        laptop.recorder.injected(),
+        [KEY_A],
+        "typed during the question"
+    );
+
+    laptop.guarded.release();
+    assert!(asking.join().unwrap().is_ok());
+    assert_eq!(next_control(&mut first), Control::Ended);
+    assert_eq!(
+        laptop.asked.load(Ordering::SeqCst),
+        1,
+        "plain question used"
+    );
+}
+
+#[test]
+fn a_no_to_the_other_device_lets_the_controller_carry_on() {
+    let (laptop, first_pc, second_pc) = two_pcs();
+    laptop.guarded.refuse();
+    let mut first = connect(&laptop, &first_pc).unwrap();
+    send_input(&mut first, ENTER);
+    wait_until("entered", || laptop.shown.last() == Some(Some("PC".into())));
+    assert!(connect(&laptop, &second_pc).is_err());
+    assert_eq!(next_control(&mut first), Control::Asking);
+    send_input(&mut first, ENTER);
+    send_input(&mut first, KEY_A);
+    wait_until("typing again", || laptop.recorder.injected() == [KEY_A]);
+}
+
+/// A question nobody answers can't pause control for ever: it is given up after the wait
+/// (`with_guarded_wait`; 2 minutes for real), and the controller types again.
+#[test]
+fn an_unanswered_question_does_not_pause_control_for_ever() {
+    let (laptop, first_pc, second_pc) = two_pcs();
+    laptop.guarded.hold();
+    let mut first = connect(&laptop, &first_pc).unwrap();
+    send_input(&mut first, ENTER);
+    wait_until("entered", || laptop.shown.last() == Some(Some("PC".into())));
+    let address = laptop.address;
+    let asking = std::thread::spawn(move || {
+        controller::request_control(address, &second_pc.key, &second_pc.store).map(|_| ())
+    });
+    // the first PC stays connected meanwhile, as the real one does
+    while !asking.is_finished() {
+        send(&mut first, Message::Control(Control::KeepAlive));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(asking.join().unwrap().is_err(), "given up: refused");
+    assert_eq!(next_control(&mut first), Control::Asking);
+    send_input(&mut first, ENTER);
+    send_input(&mut first, KEY_A);
+    wait_until("typing again", || laptop.recorder.injected() == [KEY_A]);
 }

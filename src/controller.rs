@@ -106,6 +106,9 @@ pub enum FromLaptop {
     Locked,
     /// the grant ran out: take input back here; the laptop's user may extend it (D-58)
     Extending,
+    /// another device asked the laptop for control: take input back while its user answers
+    /// (D-61); `Ended` follows if that device is allowed
+    Asking,
     /// the laptop's user extended control, for this many seconds: the PC may cross again
     Granted(u32),
     /// laptop text was written to the PC's clipboard (bytes)
@@ -188,6 +191,7 @@ impl LaptopMessages {
             Control::Ended => FromLaptop::Ended,
             Control::Locked => FromLaptop::Locked,
             Control::Extending => FromLaptop::Extending,
+            Control::Asking => FromLaptop::Asking,
             Control::Granted { seconds } => FromLaptop::Granted(seconds),
             Control::ClipboardStart { length } => {
                 self.incoming.start(length)?;

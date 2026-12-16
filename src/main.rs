@@ -624,19 +624,48 @@ fn receive(args: &[String]) -> Result<(), String> {
             if !still_wanted() {
                 return None;
             }
-            let code = receiver::extend_code();
             println!();
-            let answer = self.1.ask_while(
+            println!("Control by \"{device_name}\" ran out; input is yours again.");
+            ask_code(&self.1, "To extend it", still_wanted)
+        }
+
+        /// D-61: another device controls this machine and could type here; its input is
+        /// paused, and only a code made now allows.
+        fn ask_guarded(
+            &self,
+            device_name: &str,
+            still_wanted: &dyn Fn() -> bool,
+        ) -> Option<Duration> {
+            let _one_at_a_time = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            if !still_wanted() {
+                return None;
+            }
+            println!();
+            println!(
+                "\"{device_name}\" asks to control this machine's mouse and keyboard, while \
+                 another device controls it (that one's input is paused until you answer)."
+            );
+            ask_code(&self.1, "To allow it", still_wanted)
+        }
+    }
+
+    /// A question answered with a fresh code, `CODE_TRIES` tries (D-58, D-61).
+    fn ask_code(
+        terminal: &Terminal,
+        to_do: &str,
+        still_wanted: &dyn Fn() -> bool,
+    ) -> Option<Duration> {
+        let code = receiver::fresh_code();
+        receiver::ask_with_code(code, |note| {
+            terminal.ask_while(
                 &format!(
-                    "Control by \"{device_name}\" ran out; input is yours again.\n\
-                     To extend it, type {code} (1 hour) or {code} and minutes, e.g. `{code} 30` \
-                     (max {}). Anything else: no. ",
-                    receiver::MAX_EXTEND_MINUTES
+                    "{note}{to_do}, type {code} (1 hour) or {code} and minutes, e.g. \
+                     `{code} 30` (max {}). Enter alone: no. ",
+                    receiver::MAX_ANSWER_MINUTES
                 ),
                 still_wanted,
-            )?;
-            receiver::extend_answer(&answer, code)
-        }
+            )
+        })
     }
 
     /// The last notification's id, so the next replaces it; `None`: notifications are off.
@@ -921,6 +950,8 @@ fn control(args: &[String]) -> Result<(), String> {
     // Set by the reader when the grant ran out and the laptop's user may extend it (D-58).
     let laptop_extending = Arc::new(AtomicBool::new(false));
     let laptop_extended = Arc::new(AtomicBool::new(false));
+    // Set by the reader when the laptop's user is asked about another device (D-61).
+    let laptop_asking = Arc::new(AtomicBool::new(false));
     // What last crossed either way, shared by the reader (laptop text) and the sender (D-47).
     let last_shared_out = gremlan_clipboard::LastShared::default();
     let last_shared = last_shared_out.clone();
@@ -933,6 +964,7 @@ fn control(args: &[String]) -> Result<(), String> {
         let laptop_locked = Arc::clone(&laptop_locked);
         let laptop_extending = Arc::clone(&laptop_extending);
         let laptop_extended = Arc::clone(&laptop_extended);
+        let laptop_asking = Arc::clone(&laptop_asking);
         let store = store.clone();
         let name = laptop_name.clone();
         move || {
@@ -943,6 +975,7 @@ fn control(args: &[String]) -> Result<(), String> {
                     Ok(FromLaptop::Ended) => break,
                     Ok(FromLaptop::Locked) => laptop_locked.store(true, Ordering::SeqCst),
                     Ok(FromLaptop::Extending) => laptop_extending.store(true, Ordering::SeqCst),
+                    Ok(FromLaptop::Asking) => laptop_asking.store(true, Ordering::SeqCst),
                     Ok(FromLaptop::Granted(seconds)) => {
                         laptop_extended.store(true, Ordering::SeqCst);
                         println!(
@@ -1044,6 +1077,14 @@ fn control(args: &[String]) -> Result<(), String> {
         }
         if laptop_extended.swap(false, Ordering::SeqCst) {
             pause.extended();
+        }
+        if laptop_asking.swap(false, Ordering::SeqCst) {
+            pause.locked(Instant::now()); // the same short pause: no end signal comes
+            capture.release();
+            println!(
+                "Another device asked {laptop_name} for control; input is back here while \
+                 someone there answers."
+            );
         }
         if pause.paused(Instant::now()) != paused {
             paused = !paused;

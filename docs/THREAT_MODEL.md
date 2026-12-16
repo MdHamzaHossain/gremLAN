@@ -127,13 +127,25 @@ breaks caught (pin check off, frame check off, channel continuing after a failur
   2 tests in `tests/receiver.rs`).
 - Extending a grant that ran out (D-57, D-58): the PC is told `Extending` and takes input
   back; nothing it sends is injected while the laptop's user is asked
-  (`nothing_the_pc_sends_is_injected_while_the_user_is_asked`); only the fresh 2-digit code
-  extends (`only_the_fresh_code_extends`); no answer within the window, the PC disconnecting, or
-  another device being granted ends the question (`no_answer_within_the_window_ends_control`,
+  (`nothing_the_pc_sends_is_injected_while_the_user_is_asked`); only the fresh 4-digit code
+  extends, 3 tries (`only_the_fresh_code_extends`, `the_code_gets_three_tries`); no answer
+  within the window (checked at its deadline, `an_answer_after_the_window_does_not_extend`),
+  the PC disconnecting, or another device being granted ends the question
+  (`no_answer_within_the_window_ends_control`,
   `the_question_is_withdrawn_when_the_pc_disconnects`,
-  `another_device_granted_while_asking_ends_the_first_ones_wait`). **Limit:** a PC that left
-  the right code on the terminal line by luck (1 in 90) would still need the user to press
-  Enter on it.
+  `another_device_granted_while_asking_ends_the_first_ones_wait`).
+- Asking while someone controls (D-61, review 2026-12-16 Copilot D57-2): before, a PC holding
+  the grant could ask again and answer the laptop's "Allow? [y]" with its own keys, renewing
+  itself. Now the grant holder (or a PC waiting to extend) is never asked about again
+  (`a_pc_holding_the_grant_cannot_ask_again`,
+  `a_second_connection_from_the_controlling_pc_is_refused_without_asking`,
+  `a_pc_waiting_to_be_extended_cannot_ask_again`). Another device asking pauses everyone's
+  input for the question, tells the controller `Asking`, and needs a fresh code
+  (`another_device_asking_pauses_the_controllers_input_for_the_question`); a question nobody
+  answers is given up after 2 minutes (`an_unanswered_question_does_not_pause_control_for_ever`).
+  **Limits:** a PC that left the right code on the terminal line by luck (1 in 9,000 per try)
+  would still need the user to press Enter on it; a PC that already started a program on the
+  laptop during its grant can answer any question, as it can do anything the user can.
 - Kill switch (D-34, PC): left Ctrl+Alt+Shift+K by default, physical keys only (injected events
   are ignored like all others). Checked before the hotkey; brings input back, sends `ReleaseAll`
   and `Leave`, then the PC closes the connection, which ends the laptop's session and drops its
