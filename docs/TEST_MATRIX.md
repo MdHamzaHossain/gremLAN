@@ -8,11 +8,12 @@ Acer = Ubuntu, GNOME on Wayland (192.168.1.14). Desktop details came from Hamza;
 **The Acer left the test set on 2026-12-15** and was reinstalled. Its Ubuntu cells keep their
 results up to that date and won't be run again.
 **Kali = the same Acer laptop, now Kali Linux with GNOME (192.168.1.14).** It joined on 2026-12-16
-(D-56). Its column starts as not yet tried; SSH access is being set up.
+(D-56). Checked by command 2026-12-16: GNOME session on Wayland, kernel 7.1.5. `/dev/uinput`
+is still root-only (uaccess rule not installed yet), so input cells wait for that.
 
 | Feature | PC -> T490s | PC -> Acer (Ubuntu, until 2026-12-15) | PC -> Kali | Notes |
 |---|---|---|---|---|
-| Workspace unit tests (`scripts/test-linux.sh`) | tested 2026-12-15, 216/216 (after `0898756`) | tested 2026-12-15, 194/194 | not yet tried | Fedora 44 kernel 7.3.4; Ubuntu 26.04.1 kernel 7.0.0. Static musl binaries built on the PC |
+| Workspace unit tests (`scripts/test-linux.sh`) | tested 2026-12-15, 216/216 (after `0898756`) | tested 2026-12-15, 194/194 | tested 2026-12-16, 352/352 (after `0557278`) | Fedora 44 kernel 7.3.4; Ubuntu 26.04.1 kernel 7.0.0. Static musl binaries built on the PC Kali Rolling kernel 7.1.5 (zsh login shell: script fixed for it). |
 | uinput device created and classified (`inject_demo`) | tested 2026-12-15: ID_INPUT_MOUSE + KEYBOARD, removed on exit | tested 2026-12-15: same | not yet tried | before the fix both showed a `js0` joystick handler |
 | uinput cursor visibly moves (`inject_demo`) | tested 2026-12-15: square traced, seen by Hamza | not yet confirmed by a person | not yet tried | run over SSH; needs someone watching the screen |
 | Windows capture alone (`capture_print` example) | — | — | — | PC only: not yet tried by a person (hooks install and remove cleanly, 2026-12-15, run by Claude) |

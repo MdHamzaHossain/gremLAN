@@ -51,13 +51,13 @@ for host in "$@"; do
     done
     if ! "$ssh_bin" -o BatchMode=yes "$host" '
         cd ~/gremlan-test
-        status=0
+        result=0
         for test in *; do
             chmod +x "$test"
             ./"$test" -q 2>&1 | grep -E "test result|FAILED|panicked" || true
-            ./"$test" -q >/dev/null 2>&1 || status=1
+            ./"$test" -q >/dev/null 2>&1 || result=1
         done
-        exit $status'; then
+        exit $result'; then
         failed=1
     fi
 done
