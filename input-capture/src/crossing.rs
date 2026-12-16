@@ -38,7 +38,7 @@ pub struct Rect {
 impl Rect {
     /// At least 2 pixels each way (so a cursor can be one pixel inside an edge), at most
     /// `MAX_SCREEN_SIDE`, and not placed absurdly far from 0.
-    fn is_plausible(&self) -> bool {
+    pub(crate) fn is_plausible(&self) -> bool {
         let offset = -MAX_SCREEN_OFFSET..=MAX_SCREEN_OFFSET;
         let side = 2..=MAX_SCREEN_SIDE;
         offset.contains(&self.left)
