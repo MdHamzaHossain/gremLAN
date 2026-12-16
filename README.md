@@ -12,16 +12,21 @@ the machine being controlled, and nothing travels unencrypted.
 
 > **Status: in development, working between the author's machines.** A Windows PC controls a
 > Fedora laptop or a Kali laptop (one at a time), and they share a clipboard and a folder each.
+> v2 work: the PC also controls a Windows machine (input only), a desktop window wraps the
+> terminal commands, and Linux controlling other machines is built but not yet tried.
 > Not released yet. What has run on which machine is in
 > [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md).
 
-**386 tests pass on the Windows PC and 389 on each Linux laptop** (Fedora 44, Kali),
+**470 tests pass on the Windows PC** (`cargo test --workspace`; the Linux laptops last ran the v1 suite),
 and every security rule has been broken on purpose once to see a test fail.
 
 ## Features
 
 | Feature (v1) | State |
 |---|---|
+| (v2) The PC controls a Windows machine: pointer, clicks, scroll, typing. Input only; clipboard and folder are refused there for now | Built; tested PC -> Windows, 2026-12-16 |
+| (v2) A Linux laptop controls one other machine (`gremlan control <address>`, GNOME's input-capture portal) | Built; not yet tried |
+| (v2) A desktop window (`gremlan-app`): Home starts and stops `gremlan control`; Clipboard (per laptop and to all), Folder (list, download, upload), Devices and Settings screens. It runs the terminal command and decides nothing itself | Built; Home, Devices and Settings tried on the PC; Clipboard and Folder screens not yet tried |
 | Windows PC controls a Linux laptop's mouse and keyboard over the network (GNOME, Wayland) | Built; tested PC -> Fedora; on Kali by a self-test and by crossing to it while locked |
 | Cross by the screen edge, or with a hotkey (Ctrl+Alt+Shift+G) that always brings input back | Built; tested PC -> Fedora (cross, return by edge, cross again, hotkey) |
 | Kill switch (Ctrl+Alt+Shift+K): input back at once, connection closed, the laptop must allow again | Built; tested PC -> Fedora |
@@ -115,11 +120,12 @@ because no check runs on the PC.
 
 ```
 gremlan-proto/     the wire format: input events and control messages, strictly validated
-input-capture/     Windows: low-level hooks, edge crossing (one laptop, or a layout of several), hotkeys, key ownership
-input-injection/   Linux: a uinput virtual device; blocks Magic SysRq and power keys
+input-capture/     Windows: low-level hooks; Linux: the input-capture portal (libei); edge crossing (one laptop, or a layout of several), hotkeys, key ownership
+input-injection/   Linux: a uinput virtual device; Windows: SendInput; blocks Magic SysRq and power keys
 gremlan-trust/     Noise channel, device keys, paired-device list, the input gate, private files
 gremlan-clipboard/ clipboard rules, Windows clipboard, Linux clipboard portal
 gremlan-files/     the shared folder: serving it, using another machine's, the change log
+gremlan-app/       the desktop window (Tauri), a wrapper around the terminal commands
 src/               pairing, the laptop receiver, the PC side, GNOME lock state (D-Bus)
 docs/              threat model, test matrix, style reference
 ```
