@@ -1,1 +1,0 @@
-{"default":{"identifier":"default","description":"The window may call this app's own commands and nothing else: no shell, files, or network plugins.","local":true,"windows":["main"],"permissions":[]}}
