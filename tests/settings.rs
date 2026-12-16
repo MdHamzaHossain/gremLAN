@@ -525,3 +525,27 @@ fn change_records_keys_when_none_are_given() {
     assert_eq!(current, before);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The window's theme is a setting like the rest (the terminal ignores it): system by default,
+/// reads back, and anything else is refused.
+#[test]
+fn the_theme_defaults_to_system_and_only_takes_three_values() {
+    assert_eq!(Settings::from_text("").unwrap().theme, "system");
+    for good in ["system", "light", "dark", "Dark"] {
+        let theme = Settings::from_text(&format!("theme = {good}"))
+            .unwrap()
+            .theme;
+        assert_eq!(theme, good.to_ascii_lowercase());
+        assert_eq!(
+            Settings::from_text(&format!("theme = {theme}"))
+                .unwrap()
+                .theme,
+            theme
+        );
+    }
+    let dark = Settings::from_text("theme = dark").unwrap();
+    assert_eq!(Settings::from_text(&dark.to_text()).unwrap().theme, "dark");
+    for bad in ["theme = blue", "theme =", "theme = dark light"] {
+        assert!(Settings::from_text(bad).is_err(), "{bad}");
+    }
+}

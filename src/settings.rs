@@ -97,6 +97,9 @@ pub struct Settings {
     pub extend_window: Duration,
     /// desktop notifications ("Controlled by", warnings); the terminal says it either way
     pub notifications: bool,
+    /// the window's colours: `system` follows the desktop, or `light` / `dark`. The terminal
+    /// ignores it.
+    pub theme: String,
     /// how long `receive` waits with nobody connected before it stops (D-62); zero never stops
     pub receive_timeout: Duration,
     /// where each laptop's screen sits, for controlling several (D-78, D-80); empty: none saved
@@ -137,6 +140,7 @@ impl Default for Settings {
             share: None,
             extend_window: DEFAULT_EXTEND_WINDOW,
             notifications: true,
+            theme: "system".into(),
             receive_timeout: DEFAULT_RECEIVE_TIMEOUT,
             layout: Vec::new(),
         }
@@ -184,6 +188,7 @@ impl Settings {
                     settings.extend_window = parse_extend_window(value).map_err(at)?
                 }
                 "notifications" => settings.notifications = parse_on_off(value).map_err(at)?,
+                "theme" => settings.theme = parse_theme(value).map_err(at)?,
                 "layout" => settings.layout = parse_layout(value).map_err(at)?,
                 other => return Err(at(format!("unknown setting `{other}`"))),
             }
@@ -242,6 +247,9 @@ impl Settings {
              # Minutes gremlan receive waits with nobody connected before it stops; 0 never stops.\n\
              receive-timeout = {}\n\
              \n\
+             # The window's colours: system, light or dark. The terminal ignores this.\n\
+             theme = {}\n\
+             \n\
              # Where each laptop's screen sits, for `gremlan control` with several: entries\n\
              # name@address right|left|above|below [of <earlier name>] [+/-pixels], split by ;\n\
              layout = {}\n",
@@ -256,6 +264,7 @@ impl Settings {
             self.extend_window.as_secs(),
             if self.notifications { "on" } else { "off" },
             self.receive_timeout.as_secs() / 60,
+            self.theme,
             layout_text(&self.layout)
         )
     }
@@ -290,6 +299,10 @@ pub fn change(
             }
             current.share = share;
             "Saved. It takes effect when gremlan receive or control next starts."
+        }
+        [name, value] if name == "theme" => {
+            current.theme = parse_theme(value)?;
+            SAVED
         }
         [name, value] if name == "notifications" => {
             current.notifications = parse_on_off(value)?;
@@ -498,6 +511,14 @@ pub fn layout_text(layout: &[Placement]) -> String {
         })
         .collect();
     entries.join("; ")
+}
+
+/// The `theme` setting: `system`, `light` or `dark`.
+pub fn parse_theme(text: &str) -> Result<String, String> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        theme @ ("system" | "light" | "dark") => Ok(theme.to_owned()),
+        other => Err(format!("give `system`, `light` or `dark`, not `{other}`")),
+    }
 }
 
 /// `on` (true) or `off` (false).

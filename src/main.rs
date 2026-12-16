@@ -32,6 +32,7 @@ Usage:
   gremlan settings killswitch <keys>|record        the kill switch: input back here, connection
                                                    closed, gremlan control exits
   gremlan settings home <keys>|record              back to this machine in one press (D-79)
+  gremlan settings theme system|light|dark         the window's colours (the terminal ignores it)
   gremlan settings layout '<entry>; ...'|none      where each laptop's screen sits, e.g.
                                                    'laptop-a@192.0.2.11 right; laptop-b@192.0.2.12
                                                    right of laptop-a +100'
@@ -354,6 +355,10 @@ fn settings_command(args: &[String]) -> Result<(), String> {
     println!(
         "  receive-timeout = {}  (minutes receive waits with nobody connected; 0 never stops)",
         current.receive_timeout.as_secs() / 60
+    );
+    println!(
+        "  theme = {}  (the window's colours; the terminal ignores it)",
+        current.theme
     );
     println!(
         "  layout = {}  (where each laptop's screen sits, for controlling several)",

@@ -21,6 +21,8 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
   screens touch (laptop to laptop too), the hotkey cycles, the home key comes back, the kill switch
   disconnects them all, and typed commands take a laptop's name or `all`. The clipboard shortcut
   on the PC sends to every laptop; on a laptop it gets that laptop's, and in auto mode passes it on.
+- A window (`gremlan-app`, Windows first): Devices and Settings, calling the same core as the
+  terminal. A `theme` setting (`system`, `light`, `dark`) picks its colours; the terminal ignores it.
 
 ### Changed
 - `gremlan control <address>` (one laptop) runs through the same loop as several; it behaves as
