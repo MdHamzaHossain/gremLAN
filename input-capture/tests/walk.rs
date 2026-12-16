@@ -185,3 +185,56 @@ fn while_the_pc_is_locked_nothing_crosses() {
     assert_eq!(walk.set_locked(false), None);
     assert!(walk.on_local_position(1919, 500).is_some());
 }
+
+/// One laptop (`control <address>`) keeps v1's `Crossing` behaviour, spoken as steps for screen 1.
+#[test]
+fn one_laptop_is_crossing_as_steps() {
+    use input_capture::crossing::Crossing;
+    use input_capture::walk::{Mover, ONLY};
+
+    let crossing = Crossing::new(rect(0, 0, 1920, 1080), rect(0, 0, 1366, 768), Edge::Right);
+    let mut mover = Mover::One(crossing.unwrap());
+    assert_eq!(mover.on(), PC);
+    assert_eq!(
+        mover.on_local_position(1919, 540),
+        Some(Step::Enter {
+            to: ONLY,
+            edge: Edge::Left
+        })
+    );
+    assert_eq!(mover.on(), ONLY);
+    // Home from screen 1, at the proportional height (v1 maps the edge in proportion).
+    assert!(matches!(
+        mover.on_home(),
+        Some(Step::Home {
+            from: ONLY,
+            x: 1918,
+            ..
+        })
+    ));
+    assert!(matches!(
+        mover.on_switch(),
+        Some(Step::Enter { to: ONLY, .. })
+    ));
+    assert_eq!(mover.on_disconnect(2), None, "no screen 2");
+    assert!(matches!(
+        mover.on_disconnect(ONLY),
+        Some(Step::Home { from: ONLY, .. })
+    ));
+    mover.set_paused(ONLY, true);
+    assert_eq!(mover.on_local_position(1919, 540), None);
+}
+
+/// Several laptops: the switch key is the cycle, the home key goes home.
+#[test]
+fn many_laptops_switch_by_cycling() {
+    use input_capture::walk::Mover;
+
+    let mut mover = Mover::Many(desk());
+    assert!(matches!(mover.on_switch(), Some(Step::Enter { to: A, .. })));
+    assert!(matches!(
+        mover.on_switch(),
+        Some(Step::Switch { to: B, .. })
+    ));
+    assert!(matches!(mover.on_home(), Some(Step::Home { from: B, .. })));
+}

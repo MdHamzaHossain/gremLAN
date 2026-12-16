@@ -12,8 +12,8 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
   (Ctrl+Alt+Shift+K by default, through the desktop's global shortcuts portal). Every
   connection closes, every key is released, and `receive` stops.
 - A home key setting, `gremlan settings home` (Ctrl+Alt+Shift+H by default), for bringing input
-  back to the PC in one press once several laptops are controlled. Saved and checked against the
-  other shortcuts now; used by `control` when multi-device lands.
+  back to the PC in one press once several laptops are controlled. Checked against the other
+  shortcuts; with one laptop, `control` already uses it.
 - A saved screen layout, `gremlan settings layout`, for several laptops: each one `right`, `left`,
   `above` or `below` the PC or an earlier laptop, optionally shifted along that edge. Saved and
   checked now; used by `control` when multi-device lands.

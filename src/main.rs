@@ -952,7 +952,8 @@ fn control(args: &[String]) -> Result<(), String> {
     use gremlan_proto::{Control, Edge, Event, Message};
     use input_capture::crossing::{HoldKeys, Rect};
     use input_capture::hotkey::Hotkey;
-    use input_capture::{Action, WindowsCapture};
+    use input_capture::layout::PC;
+    use input_capture::{Action, Shortcuts, WindowsCapture};
 
     let mut options = parse(args)?;
     let edge = match options.side.as_str() {
@@ -993,6 +994,7 @@ fn control(args: &[String]) -> Result<(), String> {
          to the laptop: the {} edge, {}\n  \
          back: the laptop's edge, {} (its own setting)\n  \
          either way: {}\n  \
+         back here at once: {}\n  \
          kill switch (end and disconnect): {}\n  \
          clipboard: {} (shares the clipboard of the machine the pointer is on), \
          or type `send` / `get` here{}",
@@ -1002,6 +1004,7 @@ fn control(args: &[String]) -> Result<(), String> {
         edge_rule(&exit_keys),
         edge_rule(&granted.edge_keys),
         settings::key_names(&hotkey_keys),
+        settings::key_names(&saved.home),
         settings::key_names(&saved.kill_switch),
         settings::key_names(&saved.clipboard_shortcut),
         if saved.clipboard_auto {
@@ -1017,16 +1020,17 @@ fn control(args: &[String]) -> Result<(), String> {
         right: width as i32,
         bottom: height as i32,
     };
-    let hotkey = Hotkey::new(&hotkey_keys).ok_or("invalid hotkey")?;
-    let kill = Hotkey::new(&saved.kill_switch).ok_or("invalid kill switch")?;
-    let clipboard_keys =
-        Hotkey::new(&saved.clipboard_shortcut).ok_or("invalid clipboard shortcut")?;
+    let keys = Shortcuts {
+        hotkey: Hotkey::new(&hotkey_keys).ok_or("invalid hotkey")?,
+        home: Hotkey::new(&saved.home).ok_or("invalid home key")?,
+        kill: Hotkey::new(&saved.kill_switch).ok_or("invalid kill switch")?,
+        clipboard: Hotkey::new(&saved.clipboard_shortcut).ok_or("invalid clipboard shortcut")?,
+    };
     let hold = HoldKeys {
         exit: exit_keys,
         back: granted.edge_keys,
     };
-    let capture = WindowsCapture::start(remote, edge, hotkey, kill, clipboard_keys, hold)
-        .map_err(|e| e.to_string())?;
+    let capture = WindowsCapture::start(remote, edge, hold, keys).map_err(|e| e.to_string())?;
 
     let ended = Arc::new(AtomicBool::new(false));
     // Set by the reader when the laptop says it is locked; the loop takes input back (D-55).
@@ -1177,7 +1181,7 @@ fn control(args: &[String]) -> Result<(), String> {
         if capture.kill_switch_pressed() {
             // The hook queued ReleaseAll and Leave (if input was on the laptop): send them, then
             // close. Closing ends the laptop's session, which drops the grant.
-            for event in capture.events().try_iter() {
+            for (_, event) in capture.events().try_iter() {
                 let _ = send(&mut writer, Message::Input(event));
             }
             break "kill switch pressed; the connection is closed and the laptop must allow again";
@@ -1185,11 +1189,9 @@ fn control(args: &[String]) -> Result<(), String> {
         let mut messages = Vec::new();
         for action in capture.actions().try_iter() {
             match action {
-                Action::ShareClipboard { on_remote: true } => {
+                Action::ShareClipboard { screen: PC } => messages.extend(clipboard_out(false)),
+                Action::ShareClipboard { .. } => {
                     messages.push(Message::Control(Control::ClipboardRequest))
-                }
-                Action::ShareClipboard { on_remote: false } => {
-                    messages.extend(clipboard_out(false))
                 }
             }
         }
@@ -1222,7 +1224,7 @@ fn control(args: &[String]) -> Result<(), String> {
             }
         }
         match capture.events().recv_timeout(Duration::from_millis(50)) {
-            Ok(event) => {
+            Ok((_, event)) => {
                 // Auto mode: the PC's clipboard goes ahead of the pointer, so it is there to
                 // paste the moment the pointer arrives.
                 if saved.clipboard_auto && matches!(event, Event::Enter { .. }) {

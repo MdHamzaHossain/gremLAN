@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 
 use gremlan_proto::{Edge, State};
 
+use crate::crossing::{Crossing, Focus, Transition};
 use crate::layout::{Layout, ScreenId, PC};
 
 /// What the capture backend must do after an event.
@@ -290,6 +291,105 @@ impl Walk {
             x: (pc.left + pc.right) / 2,
             y: (pc.top + pc.bottom) / 2,
         })
+    }
+}
+
+/// The capture backend's one view of where input goes: one laptop by `Crossing` (v1's
+/// `control <address>`, its edge mapped in proportion), or several by `Walk` (a saved layout).
+/// Both speak in `Step`s; with one laptop it is screen 1.
+#[derive(Debug)]
+pub enum Mover {
+    One(Crossing),
+    Many(Walk),
+}
+
+/// The laptop's screen when there is only one.
+pub const ONLY: ScreenId = 1;
+
+impl Mover {
+    /// The screen input goes to now.
+    pub fn on(&self) -> ScreenId {
+        match self {
+            Self::One(crossing) if crossing.focus() == Focus::Remote => ONLY,
+            Self::One(_) => PC,
+            Self::Many(walk) => walk.on(),
+        }
+    }
+
+    pub fn on_key(&mut self, key: u16, state: State) {
+        match self {
+            Self::One(crossing) => crossing.on_key(key, state),
+            Self::Many(walk) => walk.on_key(key, state),
+        }
+    }
+
+    pub fn reset_keys(&mut self) {
+        match self {
+            Self::One(crossing) => crossing.reset_keys(),
+            Self::Many(walk) => walk.reset_keys(),
+        }
+    }
+
+    pub fn on_local_position(&mut self, x: i32, y: i32) -> Option<Step> {
+        match self {
+            Self::One(crossing) => crossing.on_local_position(x, y).map(one),
+            Self::Many(walk) => walk.on_local_position(x, y),
+        }
+    }
+
+    pub fn on_remote_motion(&mut self, dx: f64, dy: f64) -> Option<Step> {
+        match self {
+            Self::One(crossing) => crossing.on_remote_motion(dx, dy).map(one),
+            Self::Many(walk) => walk.on_remote_motion(dx, dy),
+        }
+    }
+
+    /// The switch hotkey: back and forth with one laptop, the cycle with several (D-78).
+    pub fn on_switch(&mut self) -> Option<Step> {
+        match self {
+            Self::One(crossing) => crossing.on_hotkey().map(one),
+            Self::Many(walk) => walk.on_cycle(),
+        }
+    }
+
+    /// The home key (D-79), and any time input must come back here (release, kill switch).
+    pub fn on_home(&mut self) -> Option<Step> {
+        match self {
+            Self::One(crossing) => crossing.on_disconnect().map(one),
+            Self::Many(walk) => walk.on_home(),
+        }
+    }
+
+    pub fn set_locked(&mut self, locked: bool) -> Option<Step> {
+        match self {
+            Self::One(crossing) => crossing.set_locked(locked).map(one),
+            Self::Many(walk) => walk.set_locked(locked),
+        }
+    }
+
+    pub fn set_paused(&mut self, screen: ScreenId, paused: bool) {
+        match self {
+            Self::One(crossing) if screen == ONLY => crossing.set_paused(paused),
+            Self::One(_) => {}
+            Self::Many(walk) => walk.set_paused(screen, paused),
+        }
+    }
+
+    /// This laptop's connection ended: input comes home if it was there.
+    pub fn on_disconnect(&mut self, screen: ScreenId) -> Option<Step> {
+        match self {
+            Self::One(crossing) if screen == ONLY => crossing.on_disconnect().map(one),
+            Self::One(_) => None,
+            Self::Many(walk) => walk.on_disconnect(screen),
+        }
+    }
+}
+
+/// A one-laptop `Transition` as a `Step` (the laptop is screen `ONLY`).
+fn one(transition: Transition) -> Step {
+    match transition {
+        Transition::ToRemote { edge } => Step::Enter { to: ONLY, edge },
+        Transition::ToLocal { x, y } => Step::Home { from: ONLY, x, y },
     }
 }
 

@@ -1,12 +1,13 @@
 //! Windows capture through low-level keyboard and mouse hooks (`WH_KEYBOARD_LL`, `WH_MOUSE_LL`).
 //!
 //! The hooks run on their own thread with a message loop, as Windows requires. While the pointer
-//! is on this machine every event passes through untouched; `Crossing` watches the cursor. Once
-//! it crosses, events are swallowed here and sent on the channel as `gremlan_proto::Event`s, and
+//! is on this machine every event passes through untouched; a `Mover` watches the cursor (one
+//! laptop: `Crossing`; several: `Walk`, D-78). Once it crosses, events are swallowed here and
+//! sent on the channel as `gremlan_proto::Event`s with the screen they are for, and
 //! the cursor is parked in the middle of the main screen so moves are never cut short by an edge.
 //!
 //! Safety rules this file keeps:
-//! - Input always comes back here: on the hotkey, on `release()`, when the receiver of the
+//! - Input always comes back here: on the hotkey or home key, on `release()`, when the receiver of the
 //!   channel goes away, and when `WindowsCapture` is dropped (the hooks are removed).
 //! - The kill switch brings input back and from then on lets everything through, until the
 //!   owner (who polls `kill_switch_pressed`) closes the connection (D-34). It is checked before
@@ -54,16 +55,20 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_XBUTTONUP, XBUTTON1, XBUTTON2,
 };
 
-use crate::crossing::{Crossing, Focus, HoldKeys, Rect, Transition};
+use crate::crossing::{Crossing, Focus, HoldKeys, Rect};
 use crate::error::CaptureError;
 use crate::hotkey::Hotkey;
+use crate::layout::{Layout, ScreenId, PC};
 use crate::ownership::{Ownership, Route};
 use crate::scancode::windows_to_evdev;
+use crate::walk::{Mover, Step, Walk, ONLY};
 
 /// Thread message asking the hook thread to bring input back to this machine.
 const WM_GREMLAN_RELEASE: u32 = WM_APP + 1;
-/// wparam 1 pauses crossing, 0 resumes it (`WindowsCapture::pause_crossing`)
+/// wparam 1 pauses crossing to the screen in lparam, 0 resumes it (`pause_screen`)
 const WM_GREMLAN_PAUSE: u32 = WM_APP + 2;
+/// the screen in wparam disconnected (`WindowsCapture::disconnected`)
+const WM_GREMLAN_GONE: u32 = WM_APP + 3;
 
 /// How often the hook thread asks whether this PC is locked (D-64).
 const LOCK_POLL_MS: u32 = 200;
@@ -79,13 +84,14 @@ const BTN_EXTRA: u16 = 0x114;
 /// Something the user asked for with a shortcut, for the owner of the capture to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
-    /// the clipboard shortcut: share the clipboard of the machine the pointer is on
-    ShareClipboard { on_remote: bool },
+    /// the clipboard shortcut: share the clipboard of the machine the pointer is on (`PC`: this
+    /// one)
+    ShareClipboard { screen: ScreenId },
 }
 
 pub struct WindowsCapture {
     thread_id: u32,
-    events: Receiver<Event>,
+    events: Receiver<(ScreenId, Event)>,
     actions: Receiver<Action>,
     thread: Option<JoinHandle<()>>,
     killed: Arc<AtomicBool>,
@@ -93,39 +99,77 @@ pub struct WindowsCapture {
 
 /// What the hook thread needs to start.
 struct Setup {
-    remote: Rect,
-    exit_edge: Edge,
-    hotkey: Hotkey,
-    kill: Hotkey,
-    clipboard: Hotkey,
-    hold: HoldKeys,
+    screens: Screens,
+    keys: Shortcuts,
     killed: Arc<AtomicBool>,
     actions: Sender<Action>,
 }
 
+/// The screens input may go to.
+enum Screens {
+    /// one laptop: its size, this desktop's edge leading to it, the keys each edge needs
+    One {
+        remote: Rect,
+        exit_edge: Edge,
+        hold: HoldKeys,
+    },
+    /// several laptops (D-78): the layout (its `PC` is this desktop, from `desktop`) and the
+    /// keys to hold to leave each screen
+    Many {
+        layout: Layout,
+        leave_keys: Vec<Vec<u16>>,
+    },
+}
+
+/// The shortcuts the hooks watch for.
+pub struct Shortcuts {
+    /// switch machines: back and forth with one laptop, the cycle with several
+    pub hotkey: Hotkey,
+    /// back to this machine in one press (D-79)
+    pub home: Hotkey,
+    pub kill: Hotkey,
+    pub clipboard: Hotkey,
+}
+
 impl WindowsCapture {
-    /// Install the hooks. `remote` is the remote screen size, `exit_edge` the edge of this
-    /// desktop that leads to it, `hold` the keys each side's edge needs held (none: on touch),
-    /// `kill` the kill switch, `clipboard` the clipboard shortcut.
+    /// Install the hooks for one laptop (screen `ONLY`). `remote` is its screen size,
+    /// `exit_edge` the edge of this desktop that leads to it, `hold` the keys each side's edge
+    /// needs held (none: on touch).
     pub fn start(
         remote: Rect,
         exit_edge: Edge,
-        hotkey: Hotkey,
-        kill: Hotkey,
-        clipboard: Hotkey,
         hold: HoldKeys,
+        keys: Shortcuts,
     ) -> Result<Self, CaptureError> {
+        Self::spawn(
+            Screens::One {
+                remote,
+                exit_edge,
+                hold,
+            },
+            keys,
+        )
+    }
+
+    /// Install the hooks for several laptops placed in `layout` (D-78), whose `PC` screen must
+    /// be this desktop (`desktop()`). `leave_keys[screen]` must be held to leave that screen by
+    /// an edge (none: on touch).
+    pub fn start_layout(
+        layout: Layout,
+        leave_keys: Vec<Vec<u16>>,
+        keys: Shortcuts,
+    ) -> Result<Self, CaptureError> {
+        Self::spawn(Screens::Many { layout, leave_keys }, keys)
+    }
+
+    fn spawn(screens: Screens, keys: Shortcuts) -> Result<Self, CaptureError> {
         let (event_tx, event_rx) = mpsc::channel();
         let (action_tx, action_rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel();
         let killed = Arc::new(AtomicBool::new(false));
         let setup = Setup {
-            remote,
-            exit_edge,
-            hotkey,
-            kill,
-            clipboard,
-            hold,
+            screens,
+            keys,
             killed: Arc::clone(&killed),
             actions: action_tx,
         };
@@ -156,8 +200,8 @@ impl WindowsCapture {
         self.killed.load(Ordering::SeqCst)
     }
 
-    /// Captured events to send to the remote machine, in order.
-    pub fn events(&self) -> &Receiver<Event> {
+    /// Captured events, in order, each with the screen to send it to (with one laptop, `ONLY`).
+    pub fn events(&self) -> &Receiver<(ScreenId, Event)> {
         &self.events
     }
 
@@ -172,8 +216,28 @@ impl WindowsCapture {
     /// input (its grant ran out and its user is being asked, D-58). Doesn't bring input back:
     /// call `release` for that.
     pub fn pause_crossing(&self, paused: bool) {
+        self.pause_screen(ONLY, paused);
+    }
+
+    /// As `pause_crossing`, for one of several laptops.
+    pub fn pause_screen(&self, screen: ScreenId, paused: bool) {
+        let screen = screen as LPARAM;
         // SAFETY: as in `release`.
-        unsafe { PostThreadMessageW(self.thread_id, WM_GREMLAN_PAUSE, usize::from(paused), 0) };
+        unsafe {
+            PostThreadMessageW(
+                self.thread_id,
+                WM_GREMLAN_PAUSE,
+                usize::from(paused),
+                screen,
+            )
+        };
+    }
+
+    /// This laptop's connection ended: input comes back here if it was there, and it is not
+    /// entered again.
+    pub fn disconnected(&self, screen: ScreenId) {
+        // SAFETY: as in `release`.
+        unsafe { PostThreadMessageW(self.thread_id, WM_GREMLAN_GONE, screen, 0) };
     }
 }
 
@@ -195,14 +259,33 @@ thread_local! {
     static STATE: RefCell<Option<HookState>> = const { RefCell::new(None) };
 }
 
-fn run_hook_thread(setup: Setup, events: Sender<Event>, ready: Sender<Result<u32, CaptureError>>) {
+/// This PC's whole desktop, in physical pixels: the `PC` screen of a layout.
+pub fn desktop() -> Rect {
+    // SAFETY: plain Win32 calls. Physical pixels, as the hook thread uses.
+    unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        virtual_screen()
+    }
+}
+
+/// SAFETY: plain Win32 calls; the caller has set this thread's DPI awareness.
+unsafe fn virtual_screen() -> Rect {
+    Rect {
+        left: GetSystemMetrics(SM_XVIRTUALSCREEN),
+        top: GetSystemMetrics(SM_YVIRTUALSCREEN),
+        right: GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+        bottom: GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN),
+    }
+}
+
+fn run_hook_thread(
+    setup: Setup,
+    events: Sender<(ScreenId, Event)>,
+    ready: Sender<Result<u32, CaptureError>>,
+) {
     let Setup {
-        remote,
-        exit_edge,
-        hotkey,
-        kill,
-        clipboard,
-        hold,
+        screens,
+        keys,
         killed,
         actions,
     } = setup;
@@ -211,26 +294,51 @@ fn run_hook_thread(setup: Setup, events: Sender<Event>, ready: Sender<Result<u32
     unsafe {
         // Physical pixels, so hook positions and screen sizes agree on scaled displays.
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let local = Rect {
-            left: GetSystemMetrics(SM_XVIRTUALSCREEN),
-            top: GetSystemMetrics(SM_YVIRTUALSCREEN),
-            right: GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN),
-            bottom: GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN),
-        };
+        let local = virtual_screen();
         let park = (
             GetSystemMetrics(SM_CXSCREEN) / 2,
             GetSystemMetrics(SM_CYSCREEN) / 2,
         );
-        let Some(crossing) =
-            Crossing::new(local, remote, exit_edge).map(|c| c.with_hold_keys(&hold))
-        else {
-            let _ = ready.send(Err(CaptureError::InvalidScreen { local, remote }));
-            return;
+        let mover = match screens {
+            Screens::One {
+                remote,
+                exit_edge,
+                hold,
+            } => {
+                let Some(crossing) =
+                    Crossing::new(local, remote, exit_edge).map(|c| c.with_hold_keys(&hold))
+                else {
+                    let _ = ready.send(Err(CaptureError::InvalidScreen { local, remote }));
+                    return;
+                };
+                Mover::One(crossing)
+            }
+            Screens::Many { layout, leave_keys } => {
+                // The layout was placed around this desktop; if it changed since (a monitor
+                // plugged in), the edges would be in the wrong place.
+                if layout.rect(PC) != Some(local) {
+                    let remote = layout.rect(PC).unwrap_or(local);
+                    let _ = ready.send(Err(CaptureError::InvalidScreen { local, remote }));
+                    return;
+                }
+                let mut walk = Walk::new(layout);
+                for (screen, keys) in leave_keys.iter().enumerate() {
+                    walk.set_leave_keys(screen, keys);
+                }
+                Mover::Many(walk)
+            }
         };
+        let Shortcuts {
+            hotkey,
+            home,
+            kill,
+            clipboard,
+        } = keys;
         STATE.with(|state| {
             *state.borrow_mut() = Some(HookState {
-                crossing,
+                mover,
                 hotkey,
+                home,
                 kill,
                 clipboard,
                 actions,
@@ -278,7 +386,10 @@ fn run_hook_thread(setup: Setup, events: Sender<Event>, ready: Sender<Result<u32
             } else if msg.message == WM_GREMLAN_RELEASE {
                 with_state(|state| state.force_local());
             } else if msg.message == WM_GREMLAN_PAUSE {
-                with_state(|state| state.crossing.set_paused(msg.wParam != 0));
+                let screen = msg.lParam as ScreenId;
+                with_state(|state| state.mover.set_paused(screen, msg.wParam != 0));
+            } else if msg.message == WM_GREMLAN_GONE {
+                with_state(|state| state.disconnected(msg.wParam));
             }
         }
 
@@ -384,14 +495,15 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
 // ---------------- what the hooks decide
 
 struct HookState {
-    crossing: Crossing,
+    mover: Mover,
     hotkey: Hotkey,
+    home: Hotkey,
     kill: Hotkey,
     clipboard: Hotkey,
     actions: Sender<Action>,
     /// set by the kill switch; from then on every event passes through untouched
     killed: Arc<AtomicBool>,
-    events: Sender<Event>,
+    events: Sender<(ScreenId, Event)>,
     /// which machine each held key and button belongs to
     ownership: Ownership,
     /// where the cursor waits while input goes to the remote machine
@@ -415,10 +527,10 @@ impl HookState {
         let Some(key) = windows_to_evdev(info.scanCode as u16, extended, info.vkCode as u16) else {
             // Unknown key: fine to pass here, but never leak it here while the user is typing
             // on the other machine.
-            return self.crossing.focus() == Focus::Remote;
+            return self.mover.on() != PC;
         };
 
-        self.crossing.on_key(key, state);
+        self.mover.on_key(key, state);
         if self.kill.on_key(key, state) {
             // Queue ReleaseAll and Leave first, then tell the owner.
             self.force_local();
@@ -427,14 +539,21 @@ impl HookState {
         }
         if self.clipboard.on_key(key, state) {
             self.ownership.taken(key);
-            let on_remote = self.crossing.focus() == Focus::Remote;
-            let _ = self.actions.send(Action::ShareClipboard { on_remote });
+            let screen = self.mover.on();
+            let _ = self.actions.send(Action::ShareClipboard { screen });
             return true;
         }
         if self.hotkey.on_key(key, state) {
             self.ownership.taken(key);
-            if let Some(transition) = self.crossing.on_hotkey() {
-                self.apply(transition);
+            if let Some(step) = self.mover.on_switch() {
+                self.apply(step);
+            }
+            return true;
+        }
+        if self.home.on_key(key, state) {
+            self.ownership.taken(key);
+            if let Some(step) = self.mover.on_home() {
+                self.apply(step);
             }
             return true;
         }
@@ -451,7 +570,7 @@ impl HookState {
             return self.on_move(info.pt.x, info.pt.y);
         }
         if message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL {
-            if self.crossing.focus() == Focus::Local {
+            if self.mover.on() == PC {
                 return false;
             }
             // High word of mouseData is the signed wheel delta, 120 per notch. Positive is away
@@ -476,7 +595,12 @@ impl HookState {
 
     /// Send a key or button event where `Ownership` says. Returns true to swallow it here.
     fn route(&mut self, code: u16, state: State, event: Event) -> bool {
-        match self.ownership.route(code, state, self.crossing.focus()) {
+        let focus = if self.mover.on() == PC {
+            Focus::Local
+        } else {
+            Focus::Remote
+        };
+        match self.ownership.route(code, state, focus) {
             Route::Local => false,
             Route::Swallow => true,
             Route::Remote => {
@@ -487,43 +611,48 @@ impl HookState {
     }
 
     fn on_move(&mut self, x: i32, y: i32) -> bool {
-        match self.crossing.focus() {
-            Focus::Local => match self.crossing.on_local_position(x, y) {
-                Some(transition) => {
-                    self.apply(transition);
+        if self.mover.on() == PC {
+            return match self.mover.on_local_position(x, y) {
+                Some(step) => {
+                    self.apply(step);
                     true
                 }
                 None => false,
-            },
-            Focus::Remote => {
-                // Clamp so the estimate and what is sent never disagree (puku-proto-decoder P4).
-                let dx = f64::from(x - self.park.0).clamp(-MAX_MOTION_DELTA, MAX_MOTION_DELTA);
-                let dy = f64::from(y - self.park.1).clamp(-MAX_MOTION_DELTA, MAX_MOTION_DELTA);
-                if dx == 0.0 && dy == 0.0 {
-                    return true;
-                }
-                match self.crossing.on_remote_motion(dx, dy) {
-                    Some(transition) => self.apply(transition),
-                    None => self.send(Event::Motion { dx, dy }),
-                }
-                true
-            }
+            };
         }
+        // Clamp so the estimate and what is sent never disagree (puku-proto-decoder P4).
+        let dx = f64::from(x - self.park.0).clamp(-MAX_MOTION_DELTA, MAX_MOTION_DELTA);
+        let dy = f64::from(y - self.park.1).clamp(-MAX_MOTION_DELTA, MAX_MOTION_DELTA);
+        if dx == 0.0 && dy == 0.0 {
+            return true;
+        }
+        match self.mover.on_remote_motion(dx, dy) {
+            Some(step) => self.apply(step),
+            None => self.send(Event::Motion { dx, dy }),
+        }
+        true
     }
 
-    fn apply(&mut self, transition: Transition) {
-        match transition {
-            Transition::ToRemote { edge } => {
-                self.send(Event::Enter { edge });
-                // `send` returns input here if nobody is listening; don't park it then.
-                if self.crossing.focus() == Focus::Remote {
+    fn apply(&mut self, step: Step) {
+        match step {
+            Step::Enter { to, edge } => {
+                self.send_to(to, Event::Enter { edge });
+                // `send_to` returns input here if nobody is listening; don't park it then.
+                if self.mover.on() != PC {
                     // SAFETY: plain Win32 call.
                     unsafe { SetCursorPos(self.park.0, self.park.1) };
                 }
             }
-            Transition::ToLocal { x, y } => {
-                self.send(Event::ReleaseAll);
-                self.send(Event::Leave);
+            Step::Switch { from, to, edge } => {
+                // Keys held on `from` are released there; their repeats must not reach `to`.
+                self.ownership.switched();
+                self.send_to(from, Event::ReleaseAll);
+                self.send_to(from, Event::Leave);
+                self.send_to(to, Event::Enter { edge });
+            }
+            Step::Home { from, x, y } => {
+                self.send_to(from, Event::ReleaseAll);
+                self.send_to(from, Event::Leave);
                 // SAFETY: plain Win32 call.
                 unsafe { SetCursorPos(x, y) };
             }
@@ -540,10 +669,11 @@ impl HookState {
         self.hotkey.reset();
         self.kill.reset();
         self.clipboard.reset();
-        self.crossing.reset_keys();
+        self.home.reset();
+        self.mover.reset_keys();
         self.ownership.reset();
-        if let Some(transition) = self.crossing.set_locked(locked) {
-            self.apply(transition);
+        if let Some(step) = self.mover.set_locked(locked) {
+            self.apply(step);
         }
     }
 
@@ -553,18 +683,37 @@ impl HookState {
         self.hotkey.reset();
         self.kill.reset();
         self.clipboard.reset();
-        self.crossing.reset_keys();
+        self.home.reset();
+        self.mover.reset_keys();
         self.ownership.reset();
-        if let Some(Transition::ToLocal { x, y }) = self.crossing.on_disconnect() {
-            let _ = self.events.send(Event::ReleaseAll);
-            let _ = self.events.send(Event::Leave);
+        let step = self.mover.on_home();
+        self.come_home_quietly(step);
+    }
+
+    /// One laptop's connection ended (`WindowsCapture::disconnected`).
+    fn disconnected(&mut self, screen: ScreenId) {
+        let step = self.mover.on_disconnect(screen);
+        self.come_home_quietly(step);
+    }
+
+    /// Apply a step home without `send`'s fallback (which calls back here).
+    fn come_home_quietly(&mut self, step: Option<Step>) {
+        if let Some(Step::Home { from, x, y }) = step {
+            let _ = self.events.send((from, Event::ReleaseAll));
+            let _ = self.events.send((from, Event::Leave));
             // SAFETY: plain Win32 call.
             unsafe { SetCursorPos(x, y) };
         }
     }
 
+    /// Send to the screen input goes to now.
     fn send(&mut self, event: Event) {
-        if self.events.send(event).is_err() {
+        let screen = self.mover.on();
+        self.send_to(screen, event);
+    }
+
+    fn send_to(&mut self, screen: ScreenId, event: Event) {
+        if self.events.send((screen, event)).is_err() {
             // The receiver is gone: never keep swallowing input that goes nowhere.
             self.force_local();
         }

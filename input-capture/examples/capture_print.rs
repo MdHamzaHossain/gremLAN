@@ -13,7 +13,7 @@ fn main() {
     use gremlan_proto::Edge;
     use input_capture::crossing::{HoldKeys, Rect};
     use input_capture::hotkey::{Hotkey, DEFAULT_KEYS};
-    use input_capture::WindowsCapture;
+    use input_capture::{Shortcuts, WindowsCapture};
 
     let seconds: u64 = std::env::args()
         .nth(1)
@@ -26,18 +26,15 @@ fn main() {
         right: 1920,
         bottom: 1080,
     };
-    let hotkey = Hotkey::new(&DEFAULT_KEYS).expect("default hotkey is not empty");
-    // Left Ctrl+Alt+Shift+K, as gremlan's default kill switch: gives input back at once.
-    let kill = Hotkey::new(&[29, 56, 42, 37]).expect("not empty");
-    let clipboard = Hotkey::new(&[29, 56, 42, 46]).expect("not empty");
-    let capture = match WindowsCapture::start(
-        remote,
-        Edge::Right,
-        hotkey,
-        kill,
-        clipboard,
-        HoldKeys::default(),
-    ) {
+    let keys = Shortcuts {
+        hotkey: Hotkey::new(&DEFAULT_KEYS).expect("default hotkey is not empty"),
+        // Left Ctrl+Alt+Shift+H, as gremlan's default home key.
+        home: Hotkey::new(&[29, 56, 42, 35]).expect("not empty"),
+        // Left Ctrl+Alt+Shift+K, as gremlan's default kill switch: gives input back at once.
+        kill: Hotkey::new(&[29, 56, 42, 37]).expect("not empty"),
+        clipboard: Hotkey::new(&[29, 56, 42, 46]).expect("not empty"),
+    };
+    let capture = match WindowsCapture::start(remote, Edge::Right, HoldKeys::default(), keys) {
         Ok(capture) => capture,
         Err(e) => {
             eprintln!("{e}");
@@ -49,7 +46,7 @@ fn main() {
     let deadline = Instant::now() + Duration::from_secs(seconds);
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
         match capture.events().recv_timeout(left) {
-            Ok(event) => println!("{event:?}"),
+            Ok((_, event)) => println!("{event:?}"),
             Err(_) => break,
         }
     }

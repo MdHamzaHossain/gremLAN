@@ -20,4 +20,4 @@ pub use error::CaptureError;
 #[cfg(windows)]
 pub use record::record_keys;
 #[cfg(windows)]
-pub use windows::{is_locked, Action, WindowsCapture};
+pub use windows::{desktop, is_locked, Action, Shortcuts, WindowsCapture};

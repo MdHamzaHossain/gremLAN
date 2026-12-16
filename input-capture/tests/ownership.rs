@@ -101,3 +101,34 @@ fn reset_forgets_taken_keys() {
     ownership.reset();
     assert_eq!(ownership.route(G, Released, Remote), Route::Remote);
 }
+
+/// D-78: moving from one laptop to another. A key held on the first was released there
+/// (`ReleaseAll`); its repeats and release must not reach the second, which never saw it pressed.
+#[test]
+fn a_key_held_on_one_laptop_never_reaches_the_next() {
+    let mut ownership = Ownership::new();
+    assert_eq!(ownership.route(A, Pressed, Remote), Route::Remote);
+    ownership.switched();
+    assert_eq!(
+        ownership.route(A, Pressed, Remote),
+        Route::Swallow,
+        "repeat"
+    );
+    assert_eq!(ownership.route(A, Released, Remote), Route::Swallow);
+    // Allow: pressed again after the switch, it goes to the new laptop as usual.
+    assert_eq!(ownership.route(A, Pressed, Remote), Route::Remote);
+    assert_eq!(ownership.route(A, Released, Remote), Route::Remote);
+}
+
+/// Released already (here, after coming back), a key is not swallowed at a later switch.
+#[test]
+fn a_switch_takes_only_keys_still_held() {
+    let mut ownership = Ownership::new();
+    ownership.route(A, Pressed, Remote);
+    ownership.route(A, Released, Local);
+    ownership.route(SHIFT, Pressed, Remote);
+    ownership.route(SHIFT, Released, Remote);
+    ownership.switched();
+    assert_eq!(ownership.route(A, Pressed, Remote), Route::Remote);
+    assert_eq!(ownership.route(SHIFT, Pressed, Remote), Route::Remote);
+}

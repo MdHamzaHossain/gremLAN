@@ -33,6 +33,8 @@ pub struct Ownership {
     local: BTreeSet<u16>,
     /// codes whose press a shortcut took: swallowed until released
     taken: BTreeSet<u16>,
+    /// codes whose press went to the remote machine and are still held
+    remote: BTreeSet<u16>,
 }
 
 impl Ownership {
@@ -60,19 +62,34 @@ impl Ownership {
             }
             (Focus::Local, State::Released) => {
                 self.local.remove(&code);
+                self.remote.remove(&code);
                 Route::Local
             }
             // A repeat of a key held down here before crossing.
             (Focus::Remote, State::Pressed) if self.local.contains(&code) => Route::Swallow,
-            (Focus::Remote, State::Pressed) => Route::Remote,
+            (Focus::Remote, State::Pressed) => {
+                self.remote.insert(code);
+                Route::Remote
+            }
             (Focus::Remote, State::Released) if self.local.remove(&code) => Route::Local,
-            (Focus::Remote, State::Released) => Route::Remote,
+            (Focus::Remote, State::Released) => {
+                self.remote.remove(&code);
+                Route::Remote
+            }
         }
+    }
+
+    /// Input moved from one remote machine to another (D-78), which sent the first one
+    /// `ReleaseAll`. Keys still held were pressed there: their repeats and releases go nowhere,
+    /// or the second machine would type a key it never saw pressed.
+    pub fn switched(&mut self) {
+        self.taken.append(&mut self.remote);
     }
 
     /// Forget everything, for when releases may have been missed (sleep, lost hooks).
     pub fn reset(&mut self) {
         self.local.clear();
         self.taken.clear();
+        self.remote.clear();
     }
 }
