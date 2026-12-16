@@ -125,6 +125,7 @@ keys and let go.
 | `settings edge auto\|<keys>\|record` | `auto` | Crossing out of this machine's screen: on touch, or only while the keys are held. |
 | `settings hotkey <keys>\|record` | Ctrl+Alt+Shift+G | The switch hotkey. |
 | `settings killswitch <keys>\|record` | Ctrl+Alt+Shift+K | The kill switch. It must differ from the hotkey by at least one key each way. |
+| `settings layout '<entry>; ...'\|none` | none | Where each laptop's screen sits (D-80): `name@address right\|left\|above\|below [of <earlier name>] [+/-pixels]`, e.g. `laptop-a@192.0.2.11 right; laptop-b@192.0.2.12 right of laptop-a +100`. Saved now, used once multi-device lands. |
 | `settings home <keys>\|record` | Ctrl+Alt+Shift+H | Back to the PC in one press, for several laptops (D-79; saved now, used once multi-device lands). Must differ from the other shortcuts. |
 | `settings clipboard manual\|auto` | `manual` | `auto` also shares the clipboard on crossing, only when something new was copied. |
 | `settings clipboard-shortcut <keys>\|record` | Ctrl+Alt+Shift+C | Shares the clipboard of the machine the pointer is on. |

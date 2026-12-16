@@ -109,3 +109,34 @@ fn reachable_follows_chains_of_touching_screens() {
     assert!(reach[PC] && reach[a] && reach[b]);
     assert!(!reach[island]);
 }
+
+/// D-80: beside a screen, lined up with its top or left, then shifted along the edge; what
+/// `beside` gives touches, so the edge crosses.
+#[test]
+fn beside_places_a_screen_touching_the_side_named() {
+    let mut layout = Layout::new(rect(0, 0, 1920, 1080)).unwrap();
+    let right = layout.beside(PC, Edge::Right, 200, 1366, 768).unwrap();
+    assert_eq!(right, rect(1920, 200, 1366, 768));
+    let a = layout.add(right).unwrap();
+    assert_eq!(layout.neighbour(PC, Edge::Right, 500), Some(a));
+    assert_eq!(
+        layout.beside(a, Edge::Right, 0, 1280, 800),
+        Some(rect(3286, 200, 1280, 800))
+    );
+    assert_eq!(
+        layout.beside(PC, Edge::Left, -100, 1280, 800),
+        Some(rect(-1280, -100, 1280, 800))
+    );
+    assert_eq!(
+        layout.beside(PC, Edge::Top, 0, 1280, 800),
+        Some(rect(0, -800, 1280, 800))
+    );
+    assert_eq!(
+        layout.beside(PC, Edge::Bottom, 300, 1280, 800),
+        Some(rect(300, 1080, 1280, 800))
+    );
+    // Deny: an unknown screen, or numbers that could overflow.
+    assert_eq!(layout.beside(9, Edge::Right, 0, 1280, 800), None);
+    assert_eq!(layout.beside(PC, Edge::Right, i32::MAX, 1280, 800), None);
+    assert_eq!(layout.beside(PC, Edge::Left, 0, i32::MIN, 800), None);
+}

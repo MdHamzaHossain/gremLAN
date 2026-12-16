@@ -375,3 +375,69 @@ fn the_home_key_defaults_to_h_and_may_not_clash() {
         assert!(error.contains("must differ"), "{clash}: {error}");
     }
 }
+
+/// D-80: the layout's text form reads back as written, beside the PC or an earlier laptop.
+#[test]
+fn the_layout_reads_back_beside_the_pc_or_an_earlier_laptop() {
+    use gremlan::settings::{layout_text, parse_layout, Placement};
+    use gremlan_proto::Edge;
+
+    assert!(Settings::from_text("").unwrap().layout.is_empty());
+    let text = "laptop-a@192.0.2.11 right; laptop-b@192.0.2.12:4251 right of laptop-a +100; \
+                laptop-c@laptop-c.local below of pc -200";
+    let layout = parse_layout(text).unwrap();
+    assert_eq!(
+        layout[1],
+        Placement {
+            name: "laptop-b".into(),
+            address: "192.0.2.12:4251".into(),
+            side: Edge::Right,
+            of: Some("laptop-a".into()),
+            shift: 100,
+        }
+    );
+    assert_eq!(layout[2].of, None, "`of pc` is this machine");
+    assert_eq!(layout[2].side, Edge::Bottom);
+    assert_eq!(layout[2].shift, -200);
+    let saved = Settings::from_text(&format!("layout = {text}")).unwrap();
+    assert_eq!(saved.layout, layout);
+    assert_eq!(
+        Settings::from_text(&saved.to_text()).unwrap().layout,
+        layout
+    );
+    assert_eq!(
+        layout_text(&layout),
+        "laptop-a@192.0.2.11 right; laptop-b@192.0.2.12:4251 right of laptop-a +100; \
+         laptop-c@laptop-c.local below -200"
+    );
+    assert!(parse_layout("none").unwrap().is_empty());
+}
+
+/// Deny: a layout that can't mean one thing is refused, never guessed.
+#[test]
+fn a_layout_that_is_unclear_is_refused() {
+    use gremlan::settings::parse_layout;
+
+    let sixteen: Vec<String> = (0..16).map(|n| format!("l{n}@192.0.2.{n} right")).collect();
+    assert!(parse_layout(&sixteen.join("; ")).is_ok());
+    for bad in [
+        "laptop-a right",                                                   // no address
+        "laptop-a@192.0.2.11",                                              // no side
+        "laptop-a@192.0.2.11 beside",                                       // not a side
+        "laptop-a@192.0.2.11 right of",                                     // of nothing
+        "laptop-b@192.0.2.12 right of laptop-a",                            // not an earlier entry
+        "laptop-b@192.0.2.12 right of laptop-a; laptop-a@192.0.2.11 right", // later, not earlier
+        "laptop-a@192.0.2.11 right of laptop-a",                            // beside itself
+        "laptop-a@192.0.2.11 right; laptop-a@192.0.2.12 left",              // twice
+        "pc@192.0.2.11 right",                                              // the PC's name
+        "laptop a@192.0.2.11 right",                                        // a space in the name
+        "laptop-a@192.0.2.11/x right",                                      // not an address
+        "laptop-a@192.0.2.11 right 100",                                    // shift without a sign
+        "laptop-a@192.0.2.11 right +99999",                                 // shift too far
+        "laptop-a@192.0.2.11 right +1 +2",                                  // extra words
+    ] {
+        assert!(parse_layout(bad).is_err(), "{bad} should be refused");
+    }
+    let seventeen = format!("{}; l16@192.0.2.16 right", sixteen.join("; "));
+    assert!(parse_layout(&seventeen).is_err(), "17 laptops");
+}

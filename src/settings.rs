@@ -15,6 +15,7 @@
 //! extend-window = 30                   # seconds to extend a grant that ran out; 0 = off
 //! notifications = on                   # or off: terminal lines only
 //! receive-timeout = 30                 # minutes with nobody connected; 0 = never stop
+//! layout = laptop-a@192.0.2.11 right; laptop-b@192.0.2.12 right of laptop-a +100
 //! ```
 //!
 //! Keys are physical keys, named as in Linux's input codes (`leftctrl`, `a`, `f5`), or `key<n>`
@@ -27,7 +28,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gremlan_proto::{KEY_CODES, MAX_EDGE_KEYS};
+use gremlan_proto::{Edge, KEY_CODES, MAX_EDGE_KEYS};
 
 /// Left Ctrl + left Alt + left Shift + G (G for gremLAN). Four keys, so it's hard to press by
 /// accident and unlikely to clash with an app shortcut (D-14).
@@ -98,6 +99,29 @@ pub struct Settings {
     pub notifications: bool,
     /// how long `receive` waits with nobody connected before it stops (D-62); zero never stops
     pub receive_timeout: Duration,
+    /// where each laptop's screen sits, for controlling several (D-78, D-80); empty: none saved
+    pub layout: Vec<Placement>,
+}
+
+/// Most laptops in a saved layout; the same bound as `input_capture::layout::MAX_LAPTOPS`.
+pub const MAX_PLACEMENTS: usize = 16;
+
+/// Furthest a screen may be shifted along the edge it sits on, in pixels.
+pub const MAX_SHIFT: i32 = 65_536;
+
+/// One laptop in the saved layout (D-80): `laptop-a@192.0.2.11 right of pc +200`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placement {
+    /// this layout's own label for the laptop, used by `of` and by commands that name it
+    pub name: String,
+    /// where to connect: a host name or IP address, with `:port` if not the default
+    pub address: String,
+    /// the side of `of` it sits on (`Top` is `above`, `Bottom` is `below`)
+    pub side: Edge,
+    /// an earlier placement's name; `None` is this machine (`pc`)
+    pub of: Option<String>,
+    /// pixels along that edge from lined up at the top (left, right) or left (above, below)
+    pub shift: i32,
 }
 
 impl Default for Settings {
@@ -114,6 +138,7 @@ impl Default for Settings {
             extend_window: DEFAULT_EXTEND_WINDOW,
             notifications: true,
             receive_timeout: DEFAULT_RECEIVE_TIMEOUT,
+            layout: Vec::new(),
         }
     }
 }
@@ -159,6 +184,7 @@ impl Settings {
                     settings.extend_window = parse_extend_window(value).map_err(at)?
                 }
                 "notifications" => settings.notifications = parse_on_off(value).map_err(at)?,
+                "layout" => settings.layout = parse_layout(value).map_err(at)?,
                 other => return Err(at(format!("unknown setting `{other}`"))),
             }
         }
@@ -214,7 +240,11 @@ impl Settings {
              notifications = {}\n\
              \n\
              # Minutes gremlan receive waits with nobody connected before it stops; 0 never stops.\n\
-             receive-timeout = {}\n",
+             receive-timeout = {}\n\
+             \n\
+             # Where each laptop's screen sits, for `gremlan control` with several: entries\n\
+             # name@address right|left|above|below [of <earlier name>] [+/-pixels], split by ;\n\
+             layout = {}\n",
             edge_text(&self.edge),
             key_names(&self.hotkey),
             key_names(&self.kill_switch),
@@ -225,7 +255,8 @@ impl Settings {
             share_text(&self.share),
             self.extend_window.as_secs(),
             if self.notifications { "on" } else { "off" },
-            self.receive_timeout.as_secs() / 60
+            self.receive_timeout.as_secs() / 60,
+            layout_text(&self.layout)
         )
     }
 }
@@ -255,6 +286,134 @@ pub fn parse_share(text: &str) -> Result<Option<PathBuf>, String> {
         return Err(format!("give the shared folder's full path, not `{text}`"));
     }
     Ok(Some(path))
+}
+
+/// The `layout` setting (D-80): `none`, or placements split by `;`, each
+/// `name@address side [of name] [shift]`. Every `of` names an earlier entry (so there is no
+/// loop), names are unique, and sizes come from each laptop when it connects.
+pub fn parse_layout(text: &str) -> Result<Vec<Placement>, String> {
+    if text.trim() == "none" {
+        return Ok(Vec::new());
+    }
+    let mut placements: Vec<Placement> = Vec::new();
+    for entry in text.split(';').map(str::trim).filter(|e| !e.is_empty()) {
+        if placements.len() == MAX_PLACEMENTS {
+            return Err(format!("at most {MAX_PLACEMENTS} laptops in a layout"));
+        }
+        let placement = parse_placement(entry)?;
+        if placements.iter().any(|p| p.name == placement.name) {
+            return Err(format!("`{}` is in the layout twice", placement.name));
+        }
+        if let Some(of) = &placement.of {
+            if !placements.iter().any(|p| &p.name == of) {
+                return Err(format!(
+                    "`{entry}`: `{of}` must be an earlier entry in the layout (or `pc`)"
+                ));
+            }
+        }
+        placements.push(placement);
+    }
+    Ok(placements)
+}
+
+fn parse_placement(entry: &str) -> Result<Placement, String> {
+    let usage =
+        || format!("`{entry}`: give `name@address right|left|above|below [of <name>] [+/-pixels]`");
+    let mut words = entry.split_whitespace();
+    let (name, address) = words
+        .next()
+        .and_then(|w| w.split_once('@'))
+        .ok_or_else(usage)?;
+    check_layout_name(name)?;
+    let address_ok = (1..=253).contains(&address.len())
+        && address
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-._:[]".contains(c));
+    if !address_ok {
+        return Err(format!(
+            "`{entry}`: `{address}` is not a host name or address"
+        ));
+    }
+    let side = match words.next() {
+        Some("right") => Edge::Right,
+        Some("left") => Edge::Left,
+        Some("above") => Edge::Top,
+        Some("below") => Edge::Bottom,
+        _ => return Err(usage()),
+    };
+    let mut rest: Vec<&str> = words.collect();
+    let mut of = None;
+    if rest.first() == Some(&"of") {
+        let target = rest.get(1).ok_or_else(usage)?;
+        if *target != "pc" {
+            check_layout_name(target)?;
+            if *target == name {
+                return Err(format!("`{entry}`: a screen can't sit beside itself"));
+            }
+            of = Some((*target).to_owned());
+        }
+        rest.drain(..2);
+    }
+    let shift = match rest.as_slice() {
+        [] => 0,
+        [n] if n.starts_with(['+', '-']) => n
+            .parse::<i32>()
+            .ok()
+            .filter(|n| n.abs() <= MAX_SHIFT)
+            .ok_or_else(|| format!("`{entry}`: the shift is whole pixels up to {MAX_SHIFT}"))?,
+        _ => return Err(usage()),
+    };
+    Ok(Placement {
+        name: name.to_owned(),
+        address: address.to_owned(),
+        side,
+        of,
+        shift,
+    })
+}
+
+/// A layout name: 1 to 32 letters, digits, `-`, `_` or `.`; `pc` means this machine.
+fn check_layout_name(name: &str) -> Result<(), String> {
+    let ok = (1..=32).contains(&name.len())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    if !ok {
+        return Err(format!(
+            "`{name}`: a layout name is 1 to 32 letters, digits, `-`, `_` or `.`"
+        ));
+    }
+    if name.eq_ignore_ascii_case("pc") {
+        return Err("`pc` means this machine; give the laptop another name".into());
+    }
+    Ok(())
+}
+
+/// The `layout` setting as the file holds it.
+pub fn layout_text(layout: &[Placement]) -> String {
+    if layout.is_empty() {
+        return "none".into();
+    }
+    let entries: Vec<String> = layout
+        .iter()
+        .map(|p| {
+            let side = match p.side {
+                Edge::Right => "right",
+                Edge::Left => "left",
+                Edge::Top => "above",
+                Edge::Bottom => "below",
+            };
+            let mut text = format!("{}@{} {side}", p.name, p.address);
+            if let Some(of) = &p.of {
+                text += &format!(" of {of}");
+            }
+            if p.shift != 0 {
+                text += &format!(" {:+}", p.shift);
+            }
+            text
+        })
+        .collect();
+    entries.join("; ")
 }
 
 /// `on` (true) or `off` (false).

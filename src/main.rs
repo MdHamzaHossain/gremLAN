@@ -30,6 +30,9 @@ Usage:
   gremlan settings killswitch <keys>|record        the kill switch: input back here, connection
                                                    closed, gremlan control exits
   gremlan settings home <keys>|record              back to this machine in one press (D-79)
+  gremlan settings layout '<entry>; ...'|none      where each laptop's screen sits, e.g.
+                                                   'laptop-a@192.0.2.11 right; laptop-b@192.0.2.12
+                                                   right of laptop-a +100'
   gremlan settings clipboard manual|auto           auto also shares the clipboard on crossing
   gremlan settings clipboard-shortcut <keys>|record
                                                    shares the clipboard of the machine the
@@ -323,6 +326,11 @@ fn settings_command(args: &[String]) -> Result<(), String> {
             settings::save(&dir, &current)?;
             println!("Saved. It takes effect when gremlan receive next starts.");
         }
+        [name, entries @ ..] if name == "layout" && !entries.is_empty() => {
+            current.layout = settings::parse_layout(&entries.join(" "))?;
+            settings::save(&dir, &current)?;
+            println!("Saved.");
+        }
         [name, apps @ ..] if name == "clipboard-ignore" => {
             current.clipboard_ignore = settings::parse_apps(&apps.join(" "))?;
             settings::save(&dir, &current)?;
@@ -402,6 +410,10 @@ fn settings_command(args: &[String]) -> Result<(), String> {
     println!(
         "  receive-timeout = {}  (minutes receive waits with nobody connected; 0 never stops)",
         current.receive_timeout.as_secs() / 60
+    );
+    println!(
+        "  layout = {}  (where each laptop's screen sits, for controlling several)",
+        settings::layout_text(&current.layout)
     );
     Ok(())
 }

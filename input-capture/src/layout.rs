@@ -8,7 +8,7 @@
 
 use gremlan_proto::Edge;
 
-use crate::crossing::Rect;
+use crate::crossing::{Rect, MAX_SCREEN_OFFSET};
 
 /// A screen in the layout. `PC` (0) is this machine's desktop; laptops follow in the order they
 /// were added.
@@ -61,6 +61,38 @@ impl Layout {
         }
         self.screens.push(rect);
         Ok(self.screens.len() - 1)
+    }
+
+    /// Where a `width` x `height` screen goes beside `of` (D-80): on its `side`, lined up with its
+    /// top (left and right) or left (above and below), then moved `shift` pixels along that edge.
+    /// Not placed: `add` it, which refuses an overlap.
+    pub fn beside(
+        &self,
+        of: ScreenId,
+        side: Edge,
+        shift: i32,
+        width: i32,
+        height: i32,
+    ) -> Option<Rect> {
+        let of = self.rect(of)?;
+        // Every term is bounded (screens by `is_plausible`, the caller's numbers by the check
+        // below), so none of these sums can overflow.
+        let bounded = |n: i32| (-MAX_SCREEN_OFFSET..=MAX_SCREEN_OFFSET).contains(&n);
+        if !bounded(shift) || !bounded(width) || !bounded(height) {
+            return None;
+        }
+        let (left, top) = match side {
+            Edge::Right => (of.right, of.top + shift),
+            Edge::Left => (of.left - width, of.top + shift),
+            Edge::Bottom => (of.left + shift, of.bottom),
+            Edge::Top => (of.left + shift, of.top - height),
+        };
+        Some(Rect {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        })
     }
 
     /// Every screen, `PC` first.

@@ -14,6 +14,9 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
 - A home key setting, `gremlan settings home` (Ctrl+Alt+Shift+H by default), for bringing input
   back to the PC in one press once several laptops are controlled. Saved and checked against the
   other shortcuts now; used by `control` when multi-device lands.
+- A saved screen layout, `gremlan settings layout`, for several laptops: each one `right`, `left`,
+  `above` or `below` the PC or an earlier laptop, optionally shifted along that edge. Saved and
+  checked now; used by `control` when multi-device lands.
 
 ## 0.1.0 · 2026-12-16
 
