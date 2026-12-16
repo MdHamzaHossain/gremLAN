@@ -23,7 +23,7 @@ is still root-only (uaccess rule not installed yet), so input cells wait for tha
 | Input: mouse movement | tested 2026-12-15: worked (Hamza) | not yet tried | tested 2026-12-16: worked (Hamza) | first real run, `gremlan control` -> `gremlan receive` |
 | Input: keyboard, letters and modifiers | tested 2026-12-15: worked (Hamza; which keys not noted) | not yet tried | tested 2026-12-16: typing worked (Hamza) | layouts not checked |
 | Input: edge crossing and hotkey | tested 2026-12-15 (after `ff4aab2`): cross, return by edge, cross again; hotkey returns input and keeps the connection (Hamza) | not yet tried | tested 2026-12-16: crossing and Ctrl+Alt+Shift+G back (Hamza) | first run: return ended the session, fixed in `ff4aab2` |
-| Input: kill switch (Ctrl+Alt+Shift+K) ends control and disconnects | tested 2026-12-15 (`0898756`): control ends, `gremlan control` exits, reconnecting asks "allow?" again (Hamza) | — | not yet tried | pressing it with the pointer on the PC not separately noted |
+| Input: kill switch (Ctrl+Alt+Shift+K) ends control and disconnects | tested 2026-12-15 (`0898756`): control ends, `gremlan control` exits, reconnecting asks "allow?" again (Hamza) | — | tested 2026-12-16: ended control and disconnected (Hamza) | pressing it with the pointer on the PC not separately noted |
 | Input: edge needs held keys (`gremlan settings edge`), each side its own | tested 2026-12-16 (Hamza: works) | tested 2026-12-16 (Hamza: works) | not yet tried | |
 | Input: expired grant stops input | not yet tried | not yet tried | not yet tried | |
 | Input: laptop locked: nothing injected | tested 2026-12-16 (Hamza: crossed, could use nothing) | tested 2026-12-16 | tested 2026-12-16 (Hamza) | before D-55 the PC kept input until the hotkey or held Ctrl |
