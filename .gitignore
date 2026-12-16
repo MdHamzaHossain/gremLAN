@@ -31,3 +31,6 @@ Thumbs.db
 # Logs
 *.log
 dist/
+
+# v2 window mock-ups (design canvas sources), local until the direction is wired in
+ui-mockups/
