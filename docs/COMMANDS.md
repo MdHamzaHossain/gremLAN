@@ -85,7 +85,7 @@ Keys while it runs:
 `gremlan control` with no address connects to every laptop in the saved layout
 (`gremlan settings layout`, D-80), one after another; each laptop's user answers in turn. A laptop
 that doesn't answer, sits beside one that didn't, or would overlap another screen is left out with
-the reason; the rest are controlled. Not yet tried by hand (see the test matrix).
+the reason; the rest are controlled. Tested by hand with two laptops (see the test matrix).
 
 | Keys | What happens |
 |---|---|

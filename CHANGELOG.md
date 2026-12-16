@@ -19,7 +19,17 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
   checked; `gremlan control` with no address uses it.
 - `gremlan control` with no address controls every laptop in the saved layout: crossing where
   screens touch (laptop to laptop too), the hotkey cycles, the home key comes back, the kill switch
-  disconnects them all, and typed commands take a laptop's name or `all`.
+  disconnects them all, and typed commands take a laptop's name or `all`. The clipboard shortcut
+  on the PC sends to every laptop; on a laptop it gets that laptop's, and in auto mode passes it on.
+
+### Changed
+- `gremlan control <address>` (one laptop) runs through the same loop as several; it behaves as
+  before, and the home key works there too.
+- No laptop can be named `pc` or `all` in a layout.
+
+### Fixed
+- A laptop that stops reading (its `receive` suspended, say) no longer freezes `gremlan control`:
+  after 5 s its sends fail and it is dropped; the others carry on.
 
 ## 0.1.0 · 2026-12-16
 

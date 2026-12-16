@@ -26,6 +26,7 @@ and every security rule has been broken on purpose once to see a test fail.
 | Cross by the screen edge, or with a hotkey (Ctrl+Alt+Shift+G) that always brings input back | Built; tested PC -> Fedora (cross, return by edge, cross again, hotkey) |
 | Kill switch (Ctrl+Alt+Shift+K): input back at once, connection closed, the laptop must allow again | Built; tested PC -> Fedora |
 | The laptop has a kill switch too (D-73): type `kill` in `receive`, or press the hotkey; every connection closes, every key is released, `receive` stops | Built; automated tests on the PC, Fedora and Kali; the hotkey and `kill` not yet tried by hand |
+| Several laptops at once (D-78): place them in a saved layout (`gremlan settings layout`); the pointer crosses wherever screens touch, laptop to laptop too (through the PC); the hotkey cycles through them, Ctrl+Alt+Shift+H comes straight home, the kill switch disconnects them all; typed commands take a laptop's name or `all` | Built; tested by hand PC -> Fedora -> Kali (edges, cycle, home, `ls`, `get`, `all send`, kill switch) |
 | Each machine chooses its own edges: cross on touch, or only while chosen keys are held; hotkey changeable (`gremlan settings`) | Built, unit-tested; not yet run between machines |
 | Pairing by a 6-digit code compared on both screens; device keys pinned | Built; tested PC <-> Fedora |
 | Per-device permissions (input, clipboard each way, shared folder read or modify, each separate) and a time-limited input grant | Built, tested |
@@ -53,6 +54,8 @@ Then:
 | PC | `gremlan pair <laptop-ip>` | shows the same code; both sides must say yes |
 | Laptop | `gremlan receive` | waits for the PC; asks "allow?" each time it connects (1 hour by default). If another device already controls the laptop, you type a code instead. Keeps waiting for the next connection after control ends, until 30 minutes pass with nobody connected (`receive-timeout`) or Ctrl+C; `--once` stops when the first session ends |
 | PC | `gremlan control <laptop-ip> --side right` | move past the right edge to cross; Ctrl+Alt+Shift+G comes back; Ctrl+Alt+Shift+K ends control and disconnects |
+| PC | `gremlan settings layout 'laptop-a@192.0.2.11 right; laptop-b@192.0.2.12 right of laptop-a'` | where each laptop's screen sits, for controlling several (`right`, `left`, `above`, `below`, optionally `of` an earlier laptop and `+/-pixels` along the edge) |
+| PC | `gremlan control` | with no address: asks every laptop in the layout in turn, then controls all that allowed; Ctrl+Alt+Shift+G goes to the next one, Ctrl+Alt+Shift+H comes home |
 | Either | `gremlan devices` | this device's key and the paired devices |
 | Either | `gremlan settings` | this machine's settings: `edge` (how its own screen's edges cross) and `hotkey` |
 | Either | `gremlan settings edge leftctrl` | cross out of this machine's screen only while left Ctrl is held (`auto`: on touch, the default) |
@@ -112,7 +115,7 @@ because no check runs on the PC.
 
 ```
 gremlan-proto/     the wire format: input events and control messages, strictly validated
-input-capture/     Windows: low-level hooks, edge crossing, hotkey, key ownership
+input-capture/     Windows: low-level hooks, edge crossing (one laptop, or a layout of several), hotkeys, key ownership
 input-injection/   Linux: a uinput virtual device; blocks Magic SysRq and power keys
 gremlan-trust/     Noise channel, device keys, paired-device list, the input gate, private files
 gremlan-clipboard/ clipboard rules, Windows clipboard, Linux clipboard portal
@@ -150,8 +153,12 @@ Diagrams: [overview](docs/diagrams/overview.md), [pairing](docs/diagrams/pairing
 - Only one direction in v1: the PC controls the laptops, not the other way round, and the
   laptops don't talk to each other: a clipboard or file goes from one laptop to the other
   through the PC.
-- One laptop per `gremlan control`. Two at once on the same PC is untested and both would grab
-  the mouse; quit one first.
+- Two `gremlan control` at once on the same PC is untested and both would grab the mouse; for
+  several laptops, use one `gremlan control` with a saved layout. Each laptop is asked in turn
+  when it starts.
+- With the pointer on a laptop, every key goes there, Ctrl+Z and Ctrl+C included: pressed in the
+  terminal running `receive`, they suspend or stop it. The PC then drops that laptop (a send that
+  can't go through fails after 5 s) and keeps the others.
 - Update the PC and the laptops together: a build that doesn't know a newer message closes the
   connection rather than guess.
 - A device in control can do anything you could at the laptop, including start a program that

@@ -159,6 +159,17 @@ breaks caught (pin check off, frame check off, channel continuing after a failur
   It only reduces access, so it can't be abused by a PC that types the keys. The hotkey comes from the
   desktop's portal, not a keyboard read. **Limit:** the hotkey is untested by hand; without a portal
   only the terminal's `kill` works.
+- Several laptops (D-78 to D-82): each laptop is its own session with its own grant, checked by
+  that laptop as before; laptops never connect to each other, and the PC routes. Moving laptop to
+  laptop sends `ReleaseAll` and `Leave` to the first, and keys still held there are swallowed
+  until released, so the second never gets a key it didn't see pressed
+  (`a_key_held_on_one_laptop_never_reaches_the_next`). A paused or disconnected laptop is never
+  entered (`a_paused_laptop_is_never_entered`, `a_disconnected_laptop_brings_input_home_and_stays_out`).
+  The PC's kill switch closes every session. A laptop that stops reading can't freeze the
+  others: sends to it fail after 5 s (`a_laptop_that_stops_reading_makes_the_pcs_send_fail_not_hang`).
+  **Limit:** in clipboard auto mode a laptop's clipboard is passed on to the other laptops; each
+  checks its own clipboard-in permission for the PC, but sees the text as coming from the PC, not
+  from the laptop it was copied on.
 - Kill switch (D-34, PC): left Ctrl+Alt+Shift+K by default, physical keys only (injected events
   are ignored like all others). Checked before the hotkey; brings input back, sends `ReleaseAll`
   and `Leave`, then the PC closes the connection, which ends the laptop's session and drops its
