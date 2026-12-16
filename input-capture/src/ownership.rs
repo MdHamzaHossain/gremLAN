@@ -6,6 +6,9 @@
 //! goes to the remote machine, Windows keeps repeating a key held down here; those repeats are
 //! swallowed, not sent, or the remote machine would hold a key it never gets the release for
 //! (found by Puku, reviews/puku-injection.md F4 and puku-windows-capture.md W5).
+//!
+//! A key whose press a shortcut took (the switch hotkey's last key, say) went nowhere, so its
+//! repeats and release go nowhere either (D-64: a lone `G released` reached the other side).
 
 use std::collections::BTreeSet;
 
@@ -28,6 +31,8 @@ pub enum Route {
 pub struct Ownership {
     /// evdev codes (keys and buttons; their ranges don't overlap) whose press went here
     local: BTreeSet<u16>,
+    /// codes whose press a shortcut took: swallowed until released
+    taken: BTreeSet<u16>,
 }
 
 impl Ownership {
@@ -35,8 +40,19 @@ impl Ownership {
         Self::default()
     }
 
+    /// A shortcut took this key's press: swallow its repeats and its release.
+    pub fn taken(&mut self, code: u16) {
+        self.taken.insert(code);
+    }
+
     /// Decide where a key or button event goes, given where input currently goes.
     pub fn route(&mut self, code: u16, state: State, focus: Focus) -> Route {
+        if self.taken.contains(&code) {
+            if state == State::Released {
+                self.taken.remove(&code);
+            }
+            return Route::Swallow;
+        }
         match (focus, state) {
             (Focus::Local, State::Pressed) => {
                 self.local.insert(code);
@@ -57,5 +73,6 @@ impl Ownership {
     /// Forget everything, for when releases may have been missed (sleep, lost hooks).
     pub fn reset(&mut self) {
         self.local.clear();
+        self.taken.clear();
     }
 }

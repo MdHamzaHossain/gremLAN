@@ -183,8 +183,13 @@ files created `0644`.
 - **The PC's own lock screen and UAC prompts.** Tested 2026-12-16 with `capture_print` (Win+L
   on the PC, then mouse moved on the lock screen, then unlocked): no key was captured, the
   password included, **but the mouse was: it crossed twice on the lock screen.** So someone at a
-  locked PC could move (and likely click) the laptop's pointer while a grant lasts. Open: see
-  D-64. UAC not yet tested.
+  locked PC could move (and likely click) the laptop's pointer while a grant lasts. Fixed
+  (D-65): the hook thread asks Windows every 200 ms whether the session is locked (fail closed:
+  unknown counts as locked); while locked, input comes back to the PC and nothing crosses
+  (`a_locked_pc_brings_input_back_and_stays_here_until_unlocked`,
+  `unlocking_does_not_lift_the_laptops_pause_nor_the_other_way`,
+  `this_unlocked_session_reads_as_unlocked`). **Limit:** up to 200 ms of mouse after Win+L can
+  still cross. Re-test by hand pending. UAC not yet tested.
 - **Malware on either machine** with the user's rights can read the key file and act as that
   device. gremLAN can't defend against its own user account being compromised.
 - **Denial of service** on the LAN (connection floods). Bounded by timeouts and one session per

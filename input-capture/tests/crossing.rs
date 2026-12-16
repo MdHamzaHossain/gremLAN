@@ -353,3 +353,37 @@ fn a_paused_crossing_stays_here_until_unpaused() {
         Some(Transition::ToLocal { .. })
     ));
 }
+
+/// D-64: the PC's mouse hook still sees the mouse on Windows' lock screen (Hamza's test). While
+/// the PC is locked, input comes back here and nothing crosses, by edge or hotkey.
+#[test]
+fn a_locked_pc_brings_input_back_and_stays_here_until_unlocked() {
+    let mut crossing = pc_with_laptop_on_the_right();
+    assert!(crossing.on_hotkey().is_some());
+    assert_eq!(crossing.focus(), Focus::Remote);
+    assert!(matches!(
+        crossing.set_locked(true),
+        Some(Transition::ToLocal { .. })
+    ));
+    assert_eq!(crossing.focus(), Focus::Local);
+    assert_eq!(crossing.on_local_position(1919, 500), None);
+    assert_eq!(crossing.on_hotkey(), None);
+    assert_eq!(crossing.set_locked(true), None, "already here");
+    assert_eq!(crossing.set_locked(false), None);
+    assert!(crossing.on_hotkey().is_some(), "unlocked: crosses again");
+}
+
+/// The lock and the laptop's pause (D-59) are separate: lifting one leaves the other.
+#[test]
+fn unlocking_does_not_lift_the_laptops_pause_nor_the_other_way() {
+    let mut crossing = pc_with_laptop_on_the_right();
+    crossing.set_paused(true);
+    crossing.set_locked(true);
+    crossing.set_locked(false);
+    assert_eq!(crossing.on_hotkey(), None, "still paused by the laptop");
+    crossing.set_locked(true);
+    crossing.set_paused(false);
+    assert_eq!(crossing.on_local_position(1919, 500), None, "still locked");
+    crossing.set_locked(false);
+    assert!(crossing.on_local_position(1919, 500).is_some());
+}

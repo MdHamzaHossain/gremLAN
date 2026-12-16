@@ -15,6 +15,9 @@
 //! - A key or button pressed here is released here, even if the pointer crossed in between, so
 //!   nothing sticks on this machine. Keys held on the remote side get `ReleaseAll` on return.
 //! - Injected events (from other software, or from us) are never forwarded.
+//! - While this PC is locked, input stays here and nothing crosses (D-64): Windows' lock screen
+//!   still feeds the mouse hook. The hook thread asks Windows every `LOCK_POLL`; if it can't
+//!   tell, it counts as locked.
 //! - The hook functions only update state and send on a channel, so they stay fast: Windows
 //!   silently removes a low-level hook that is too slow.
 //!
@@ -32,18 +35,23 @@ use std::thread::JoinHandle;
 use gremlan_proto::{Axis, Edge, Event, State, MAX_MOTION_DELTA, MAX_SCROLL};
 use windows_sys::Win32::Foundation::{GetLastError, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::RemoteDesktop::{
+    WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
+    WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_UNLOCK,
+};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::HiDpi::{
     SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, GetSystemMetrics, PeekMessageW, PostThreadMessageW, SetCursorPos,
-    SetWindowsHookExW, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED,
-    LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP,
-    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1, XBUTTON2,
+    CallNextHookEx, GetMessageW, GetSystemMetrics, KillTimer, PeekMessageW, PostThreadMessageW,
+    SetCursorPos, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT,
+    LLKHF_EXTENDED, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, SM_CXSCREEN,
+    SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_XBUTTONDOWN,
+    WM_XBUTTONUP, XBUTTON1, XBUTTON2,
 };
 
 use crate::crossing::{Crossing, Focus, HoldKeys, Rect, Transition};
@@ -56,6 +64,9 @@ use crate::scancode::windows_to_evdev;
 const WM_GREMLAN_RELEASE: u32 = WM_APP + 1;
 /// wparam 1 pauses crossing, 0 resumes it (`WindowsCapture::pause_crossing`)
 const WM_GREMLAN_PAUSE: u32 = WM_APP + 2;
+
+/// How often the hook thread asks whether this PC is locked (D-64).
+const LOCK_POLL_MS: u32 = 200;
 
 // evdev button codes (linux/input-event-codes.h)
 const BTN_LEFT: u16 = 0x110;
@@ -225,6 +236,7 @@ fn run_hook_thread(setup: Setup, events: Sender<Event>, ready: Sender<Result<u32
                 actions,
                 killed,
                 ownership: Ownership::new(),
+                locked: false,
                 events,
                 park,
             })
@@ -255,18 +267,74 @@ fn run_hook_thread(setup: Setup, events: Sender<Event>, ready: Sender<Result<u32
         PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE);
         let _ = ready.send(Ok(GetCurrentThreadId()));
 
+        // With no window, the timer posts WM_TIMER to this thread's queue.
+        with_state(|state| state.on_lock(is_locked()));
+        let timer = SetTimer(null_mut(), 0, LOCK_POLL_MS, None);
+
         // GetMessageW returns 0 on WM_QUIT and -1 on error; both end the loop.
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            if msg.message == WM_GREMLAN_RELEASE {
+            if msg.message == WM_TIMER && msg.hwnd.is_null() {
+                with_state(|state| state.on_lock(is_locked()));
+            } else if msg.message == WM_GREMLAN_RELEASE {
                 with_state(|state| state.force_local());
             } else if msg.message == WM_GREMLAN_PAUSE {
                 with_state(|state| state.crossing.set_paused(msg.wParam != 0));
             }
         }
 
+        if timer != 0 {
+            KillTimer(null_mut(), timer);
+        }
         with_state(|state| state.force_local());
         unhook(keyboard);
         unhook(mouse);
+    }
+}
+
+/// Whether this PC's session is locked (D-64). If Windows can't say, it counts as locked
+/// (fail closed), and that is reported once.
+pub fn is_locked() -> bool {
+    static REPORTED: AtomicBool = AtomicBool::new(false);
+    match session_locked() {
+        Ok(locked) => locked,
+        Err(code) => {
+            if !REPORTED.swap(true, Ordering::SeqCst) {
+                eprintln!("cannot tell whether this PC is locked (error {code}); not crossing");
+            }
+            true
+        }
+    }
+}
+
+fn session_locked() -> Result<bool, u32> {
+    let mut buffer = null_mut();
+    let mut bytes = 0u32;
+    // SAFETY: Windows allocates the buffer; it is read only if the call succeeded and it is big
+    // enough, and freed once with WTSFreeMemory.
+    unsafe {
+        if WTSQuerySessionInformationW(
+            WTS_CURRENT_SERVER_HANDLE,
+            WTS_CURRENT_SESSION,
+            WTSSessionInfoEx,
+            &mut buffer,
+            &mut bytes,
+        ) == 0
+        {
+            return Err(GetLastError());
+        }
+        let result = if buffer.is_null() || (bytes as usize) < std::mem::size_of::<WTSINFOEXW>() {
+            Err(0)
+        } else {
+            let info = &*(buffer as *const WTSINFOEXW);
+            if info.Level != 1 {
+                Err(0)
+            } else {
+                // Windows 7 had these the other way round; gremLAN needs 10 or later.
+                Ok(info.Data.WTSInfoExLevel1.SessionFlags as u32 != WTS_SESSIONSTATE_UNLOCK)
+            }
+        };
+        WTSFreeMemory(buffer.cast());
+        result
     }
 }
 
@@ -328,6 +396,8 @@ struct HookState {
     ownership: Ownership,
     /// where the cursor waits while input goes to the remote machine
     park: (i32, i32),
+    /// this PC was locked at the last check (D-64)
+    locked: bool,
 }
 
 impl HookState {
@@ -356,11 +426,13 @@ impl HookState {
             return true;
         }
         if self.clipboard.on_key(key, state) {
+            self.ownership.taken(key);
             let on_remote = self.crossing.focus() == Focus::Remote;
             let _ = self.actions.send(Action::ShareClipboard { on_remote });
             return true;
         }
         if self.hotkey.on_key(key, state) {
+            self.ownership.taken(key);
             if let Some(transition) = self.crossing.on_hotkey() {
                 self.apply(transition);
             }
@@ -455,6 +527,23 @@ impl HookState {
                 // SAFETY: plain Win32 call.
                 unsafe { SetCursorPos(x, y) };
             }
+        }
+    }
+
+    /// The lock state, every `LOCK_POLL_MS` (D-64). On a change, keys may have been missed (the
+    /// lock screen gets the keyboard), so held keys are forgotten; locking brings input back.
+    fn on_lock(&mut self, locked: bool) {
+        if locked == self.locked {
+            return;
+        }
+        self.locked = locked;
+        self.hotkey.reset();
+        self.kill.reset();
+        self.clipboard.reset();
+        self.crossing.reset_keys();
+        self.ownership.reset();
+        if let Some(transition) = self.crossing.set_locked(locked) {
+            self.apply(transition);
         }
     }
 

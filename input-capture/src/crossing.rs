@@ -103,6 +103,8 @@ pub struct Crossing {
     held: BTreeSet<u16>,
     /// the remote machine won't take input for now (its grant ran out, D-58): don't cross
     paused: bool,
+    /// this machine is locked (D-64): input stays here, whoever is at it
+    locked: bool,
 }
 
 impl Crossing {
@@ -124,6 +126,7 @@ impl Crossing {
             back_keys: BTreeSet::new(),
             held: BTreeSet::new(),
             paused: false,
+            locked: false,
         })
     }
 
@@ -158,11 +161,24 @@ impl Crossing {
         self.paused = paused;
     }
 
+    /// This machine was locked or unlocked (D-64). Windows' lock screen still feeds the mouse
+    /// hook, so while locked input comes back here (the returned transition, if it was remote)
+    /// and nothing crosses, by edge or hotkey. Separate from `set_paused`: lifting one leaves
+    /// the other.
+    pub fn set_locked(&mut self, locked: bool) -> Option<Transition> {
+        self.locked = locked;
+        if locked && self.focus == Focus::Remote {
+            return Some(self.leave_remote());
+        }
+        None
+    }
+
     /// The local cursor moved to (x, y). Crosses when it touches the exit edge (with the exit
     /// keys held, if there are any).
     pub fn on_local_position(&mut self, x: i32, y: i32) -> Option<Transition> {
         if self.focus != Focus::Local
             || self.paused
+            || self.locked
             || !self.touches_exit_edge(x, y)
             || !self.exit_keys.is_subset(&self.held)
         {
@@ -206,7 +222,7 @@ impl Crossing {
     /// position to carry over.
     pub fn on_hotkey(&mut self) -> Option<Transition> {
         match self.focus {
-            Focus::Local if self.paused => None,
+            Focus::Local if self.paused || self.locked => None,
             Focus::Local => {
                 let x = (self.local.left + self.local.right) / 2;
                 let y = (self.local.top + self.local.bottom) / 2;

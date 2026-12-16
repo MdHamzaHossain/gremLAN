@@ -15,7 +15,7 @@ the machine being controlled, and nothing travels unencrypted.
 > Not released yet. What has run on which machine is in
 > [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md).
 
-**381 tests pass on the Windows PC and 385 on each Linux laptop** (Fedora 44, Kali),
+**386 tests pass on the Windows PC and 389 on each Linux laptop** (Fedora 44, Kali),
 and every security rule has been broken on purpose once to see a test fail.
 
 ## Features
