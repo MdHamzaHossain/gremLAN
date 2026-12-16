@@ -947,10 +947,10 @@ fn receive(_args: &[String]) -> Result<(), String> {
     Err("receiving input needs Linux or Windows in this version".into())
 }
 
-// ---------------- control (Windows)
+// ---------------- control (Windows; Linux with one laptop, input only)
 
 /// One laptop `control` is connected to.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 struct Link {
     screen: input_capture::layout::ScreenId,
     /// its layout name, or with one laptop, the name it gave
@@ -970,7 +970,7 @@ struct Link {
 }
 
 /// What a laptop's reader thread tells the loop.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 enum Heard {
     Ended,
     Locked,
@@ -981,7 +981,7 @@ enum Heard {
 }
 
 /// Start reading what this laptop sends, and wrap its connection.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn connect_link(
     screen: input_capture::layout::ScreenId,
     name: String,
@@ -991,7 +991,7 @@ fn connect_link(
     heard: &std::sync::mpsc::Sender<(input_capture::layout::ScreenId, Heard)>,
 ) -> Link {
     use gremlan::controller::{FromLaptop, LaptopMessages};
-    use gremlan_clipboard::{describe, WindowsClipboard};
+    use gremlan_clipboard::describe;
 
     let last_shared = gremlan_clipboard::LastShared::default();
     let mut reader = granted.reader;
@@ -1000,10 +1000,10 @@ fn connect_link(
         let (laptop, last_shared) = (granted.laptop, last_shared.clone());
         move || {
             let mut messages = LaptopMessages::new(laptop).with_last_shared(last_shared);
-            let mut clipboard = WindowsClipboard;
+            let mut clipboard = own_clipboard();
             let tell = |what| heard.send((screen, what)).is_ok();
             while let Ok(bytes) = reader.receive() {
-                let told = match messages.on_message(&bytes, &store, Some(&mut clipboard)) {
+                let told = match messages.on_message(&bytes, &store, clipboard.as_deref_mut()) {
                     Ok(FromLaptop::Ended) => break,
                     Ok(FromLaptop::Locked) => tell(Heard::Locked),
                     Ok(FromLaptop::Extending) => tell(Heard::Extending),
@@ -1055,14 +1055,14 @@ fn connect_link(
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn control(args: &[String]) -> Result<(), String> {
     use gremlan::controller;
     use gremlan_proto::Edge;
     use input_capture::crossing::{HoldKeys, Rect};
     use input_capture::hotkey::Hotkey;
     use input_capture::walk::ONLY;
-    use input_capture::{Shortcuts, WindowsCapture};
+    use input_capture::{Capture, Shortcuts};
 
     let mut options = parse(args)?;
     let dir = config::config_dir()?;
@@ -1134,14 +1134,32 @@ fn control(args: &[String]) -> Result<(), String> {
                 exit: exit_keys,
                 back: granted.edge_keys.clone(),
             };
-            let capture =
-                WindowsCapture::start(remote, edge, hold, keys).map_err(|e| e.to_string())?;
+            #[cfg(windows)]
+            let capture: Box<dyn Capture> = Box::new(
+                input_capture::WindowsCapture::start(remote, edge, hold, keys)
+                    .map_err(|e| e.to_string())?,
+            );
+            #[cfg(target_os = "linux")]
+            let capture: Box<dyn Capture> = start_portal_capture(remote, edge, hold, keys, &saved)?;
             let name = granted.laptop_name.clone();
             let link = connect_link(ONLY, name, address, granted, &store, &heard_tx);
             (capture, vec![link])
         }
         // Several laptops, from the saved layout (D-78, D-80).
-        None => control_layout(&saved, exit_keys, keys, &key, &store, &heard_tx)?,
+        #[cfg(windows)]
+        None => {
+            let (capture, links) =
+                control_layout(&saved, exit_keys, keys, &key, &store, &heard_tx)?;
+            (Box::new(capture) as Box<dyn Capture>, links)
+        }
+        #[cfg(target_os = "linux")]
+        None => {
+            return Err(
+                "several laptops need Windows in this version: give one address, \
+                        `gremlan control <address>`"
+                    .into(),
+            )
+        }
     };
     drop(heard_tx);
     run_control(capture, links, heard, key, store, saved, &dir)
@@ -1252,7 +1270,7 @@ fn control_layout(
 /// The PC's clipboard as messages for one laptop, or nothing (and why, printed). `auto`: a
 /// crossing in auto mode, which sends only a new copy (D-47) and says nothing about an empty
 /// clipboard.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn clipboard_out(
     link: &Link,
     store: &gremlan_trust::TrustStore,
@@ -1260,11 +1278,14 @@ fn clipboard_out(
     several: bool,
     auto: bool,
 ) -> Vec<gremlan_proto::Message> {
-    let mut clipboard = gremlan_clipboard::WindowsClipboard;
+    let Some(mut clipboard) = own_clipboard() else {
+        println!("Clipboard not sent: this machine's clipboard can't be shared from Linux yet.");
+        return Vec::new();
+    };
     match gremlan::controller::clipboard_to_send(
         &link.laptop,
         store,
-        &mut clipboard,
+        &mut *clipboard,
         &saved.clipboard_ignore,
         &link.last_shared,
         auto,
@@ -1293,9 +1314,9 @@ fn clipboard_out(
 
 /// The loop of `control`, with one laptop or several: input, shortcuts, typed commands and what
 /// each laptop says, until every laptop is gone, the kill switch, or capture stops.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn run_control(
-    capture: input_capture::WindowsCapture,
+    capture: Box<dyn input_capture::Capture>,
     mut links: Vec<Link>,
     heard: std::sync::mpsc::Receiver<(input_capture::layout::ScreenId, Heard)>,
     key: gremlan_trust::DeviceKey,
@@ -1588,7 +1609,7 @@ fn run_control(
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn send_message(
     writer: &mut gremlan_trust::ChannelWriter<std::net::TcpStream>,
     message: gremlan_proto::Message,
@@ -1599,9 +1620,52 @@ fn send_message(
         .and_then(|bytes| writer.send(&bytes).map_err(|e| e.to_string()))
 }
 
-#[cfg(not(windows))]
+/// The clipboard of the machine that controls: Windows has one; on Linux it isn't built yet.
+#[cfg(windows)]
+fn own_clipboard() -> Option<Box<dyn gremlan_clipboard::Clipboard>> {
+    Some(Box::new(gremlan_clipboard::WindowsClipboard))
+}
+
+#[cfg(target_os = "linux")]
+fn own_clipboard() -> Option<Box<dyn gremlan_clipboard::Clipboard>> {
+    None
+}
+
+/// Capture on Linux, through the desktop's portal (D-89). This machine's own exit keys can't
+/// apply (it sees no keys until the desktop hands them over), so crossing out is on touch.
+#[cfg(target_os = "linux")]
+fn start_portal_capture(
+    remote: input_capture::crossing::Rect,
+    edge: gremlan_proto::Edge,
+    hold: input_capture::crossing::HoldKeys,
+    keys: input_capture::Shortcuts,
+    saved: &settings::Settings,
+) -> Result<Box<dyn input_capture::Capture>, String> {
+    if !hold.exit.is_empty() {
+        println!(
+            "(On Linux the pointer leaves this screen on touch; the held-keys setting applies \
+             only on Windows.)"
+        );
+    }
+    println!("Capture: allow gremLAN in the dialog on this screen if one appears.");
+    let capture = input_capture::PortalCapture::start(remote, edge, hold.back, keys)
+        .map_err(|e| e.to_string())?;
+    // While input is still here the desktop has the keys, so its own shortcut is the kill switch.
+    let handle = capture.kill_handle();
+    gremlan::shortcut::watch_kill_switch(
+        settings::portal_trigger(&saved.kill_switch),
+        |bound| match bound {
+            Ok(keys) => println!("Kill switch here: {keys}."),
+            Err(why) => println!("No kill switch hotkey here ({why}); Ctrl+C stops control."),
+        },
+        move || handle.kill(),
+    );
+    Ok(Box::new(capture))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn control(_args: &[String]) -> Result<(), String> {
-    Err("controlling another machine is Windows-only in this version".into())
+    Err("controlling another machine needs Windows or Linux in this version".into())
 }
 
 /// "on touch", or "while leftctrl is held".

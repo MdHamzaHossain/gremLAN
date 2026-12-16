@@ -387,3 +387,64 @@ fn keys_held_when_leaving_are_not_released_twice() {
     });
     assert_eq!(c.on_input(key(KEY_A, false)).events, []);
 }
+
+// ---------------- barrier placement
+
+use input_capture::portal_crossing::edge_barriers;
+
+const LAPTOP_PANEL: Rect = Rect {
+    left: 0,
+    top: 0,
+    right: 1536,
+    bottom: 864,
+};
+const MONITOR: Rect = Rect {
+    left: 1536,
+    top: 0,
+    right: 3456,
+    bottom: 1080,
+};
+
+/// The spike's own layout (D-89): the panel's right side touches the monitor, so only the
+/// monitor's right side gets a barrier.
+#[test]
+fn a_side_between_two_monitors_gets_no_barrier() {
+    let (desktop, barriers) = edge_barriers(&[LAPTOP_PANEL, MONITOR], Edge::Right).unwrap();
+    assert_eq!(
+        desktop,
+        Rect {
+            left: 0,
+            top: 0,
+            right: 3456,
+            bottom: 1080
+        }
+    );
+    assert_eq!(barriers, [[3456, 0, 3456, 1079]]);
+    let (_, left) = edge_barriers(&[LAPTOP_PANEL, MONITOR], Edge::Left).unwrap();
+    assert_eq!(left, [[0, 0, 0, 863]]);
+}
+
+#[test]
+fn a_top_edge_spans_every_monitor_on_it() {
+    let (_, top) = edge_barriers(&[LAPTOP_PANEL, MONITOR], Edge::Top).unwrap();
+    assert_eq!(top, [[0, 0, 1535, 0], [1536, 0, 3455, 0]]);
+    // The panel is shorter, so only the monitor reaches the bottom of the desktop.
+    let (_, bottom) = edge_barriers(&[LAPTOP_PANEL, MONITOR], Edge::Bottom).unwrap();
+    assert_eq!(bottom, [[1536, 1080, 3455, 1080]]);
+}
+
+#[test]
+fn one_screen_gets_one_barrier_and_no_screens_give_none() {
+    assert_eq!(
+        edge_barriers(&[LOCAL], Edge::Right),
+        Some((LOCAL, vec![[1920, 0, 1920, 1079]]))
+    );
+    assert_eq!(edge_barriers(&[], Edge::Right), None);
+    let empty = Rect {
+        left: 5,
+        top: 5,
+        right: 5,
+        bottom: 9,
+    };
+    assert_eq!(edge_barriers(&[empty], Edge::Right), None);
+}

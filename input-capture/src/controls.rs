@@ -21,3 +21,21 @@ pub struct Shortcuts {
     pub kill: Hotkey,
     pub clipboard: Hotkey,
 }
+
+/// What `control` needs from a running capture, whichever backend it is.
+pub trait Capture {
+    /// Captured events, in order, each with the screen to send it to.
+    fn events(&self) -> &std::sync::mpsc::Receiver<(ScreenId, gremlan_proto::Event)>;
+    /// What the user asked for with a shortcut, in order.
+    fn actions(&self) -> &std::sync::mpsc::Receiver<Action>;
+    /// True once the kill switch was pressed (or capture ended by itself).
+    fn kill_switch_pressed(&self) -> bool;
+    /// Bring input back to this machine now.
+    fn release(&self);
+    /// Bring input back here only if it is on `screen` now.
+    fn release_from(&self, screen: ScreenId);
+    /// Stop or resume crossing to `screen` (its grant ran out, D-58).
+    fn pause_screen(&self, screen: ScreenId, paused: bool);
+    /// `screen`'s connection ended: input back here, and not entered again.
+    fn disconnected(&self, screen: ScreenId);
+}

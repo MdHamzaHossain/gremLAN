@@ -11,6 +11,8 @@ pub enum CaptureError {
     Thread(String),
     /// a screen size that can't be real (too small, too large, or inside out)
     InvalidScreen { local: Rect, remote: Rect },
+    /// the desktop's InputCapture portal refused or failed (Linux)
+    Portal(String),
 }
 
 impl Display for CaptureError {
@@ -23,6 +25,7 @@ impl Display for CaptureError {
                 )
             }
             Self::Thread(reason) => write!(f, "capture thread failed: `{reason}`"),
+            Self::Portal(reason) => write!(f, "input capture: {reason}"),
             Self::InvalidScreen { local, remote } => {
                 write!(
                     f,

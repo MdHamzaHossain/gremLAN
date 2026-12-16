@@ -55,7 +55,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_XBUTTONUP, XBUTTON1, XBUTTON2,
 };
 
-use crate::controls::{Action, Shortcuts};
+use crate::controls::{Action, Capture, Shortcuts};
 use crate::crossing::{Crossing, Focus, HoldKeys, Rect};
 use crate::error::CaptureError;
 use crate::hotkey::Hotkey;
@@ -229,6 +229,30 @@ impl WindowsCapture {
     pub fn disconnected(&self, screen: ScreenId) {
         // SAFETY: as in `release`.
         unsafe { PostThreadMessageW(self.thread_id, WM_GREMLAN_GONE, screen, 0) };
+    }
+}
+
+impl Capture for WindowsCapture {
+    fn events(&self) -> &Receiver<(ScreenId, Event)> {
+        WindowsCapture::events(self)
+    }
+    fn actions(&self) -> &Receiver<Action> {
+        WindowsCapture::actions(self)
+    }
+    fn kill_switch_pressed(&self) -> bool {
+        WindowsCapture::kill_switch_pressed(self)
+    }
+    fn release(&self) {
+        WindowsCapture::release(self)
+    }
+    fn release_from(&self, screen: ScreenId) {
+        WindowsCapture::release_from(self, screen)
+    }
+    fn pause_screen(&self, screen: ScreenId, paused: bool) {
+        WindowsCapture::pause_screen(self, screen, paused)
+    }
+    fn disconnected(&self, screen: ScreenId) {
+        WindowsCapture::disconnected(self, screen)
     }
 }
 

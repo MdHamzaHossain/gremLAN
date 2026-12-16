@@ -10,6 +10,8 @@ mod error;
 pub mod hotkey;
 pub mod layout;
 pub mod ownership;
+#[cfg(target_os = "linux")]
+mod portal;
 pub mod portal_crossing;
 #[cfg(windows)]
 mod record;
@@ -18,8 +20,10 @@ pub mod walk;
 #[cfg(windows)]
 mod windows;
 
-pub use controls::{Action, Shortcuts};
+pub use controls::{Action, Capture, Shortcuts};
 pub use error::CaptureError;
+#[cfg(target_os = "linux")]
+pub use portal::{KillHandle, PortalCapture};
 #[cfg(windows)]
 pub use record::record_keys;
 #[cfg(windows)]

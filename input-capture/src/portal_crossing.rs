@@ -340,3 +340,35 @@ fn scroll(out: &mut Out, axis: Axis, value: i32) {
         });
     }
 }
+
+/// Where to put the barriers for `exit_edge`, given the desktop's monitors (the portal's zones):
+/// the whole desktop's bounding box, and one barrier `[x1, y1, x2, y2]` (inclusive) along each
+/// monitor's side that lies on that outer edge. A side between two monitors gets none: the
+/// desktop refuses those (D-89). `None` with no usable monitor.
+pub fn edge_barriers(monitors: &[Rect], exit_edge: Edge) -> Option<(Rect, Vec<[i32; 4]>)> {
+    let usable: Vec<&Rect> = monitors
+        .iter()
+        .filter(|m| m.right > m.left && m.bottom > m.top)
+        .collect();
+    let desktop = Rect {
+        left: usable.iter().map(|m| m.left).min()?,
+        top: usable.iter().map(|m| m.top).min()?,
+        right: usable.iter().map(|m| m.right).max()?,
+        bottom: usable.iter().map(|m| m.bottom).max()?,
+    };
+    let barriers = usable
+        .iter()
+        .filter_map(|m| match exit_edge {
+            Edge::Right if m.right == desktop.right => {
+                Some([m.right, m.top, m.right, m.bottom - 1])
+            }
+            Edge::Left if m.left == desktop.left => Some([m.left, m.top, m.left, m.bottom - 1]),
+            Edge::Top if m.top == desktop.top => Some([m.left, m.top, m.right - 1, m.top]),
+            Edge::Bottom if m.bottom == desktop.bottom => {
+                Some([m.left, m.bottom, m.right - 1, m.bottom])
+            }
+            _ => None,
+        })
+        .collect();
+    Some((desktop, barriers))
+}
