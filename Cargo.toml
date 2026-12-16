@@ -20,8 +20,7 @@ gremlan-clipboard = { path = "gremlan-clipboard" }
 gremlan-files = { path = "gremlan-files" }
 gremlan-proto = { path = "gremlan-proto" }
 gremlan-trust = { path = "gremlan-trust" }
-
-[target.'cfg(windows)'.dependencies]
+# On every OS: its layout and walk logic is plain code the PC uses and every OS tests.
 input-capture = { path = "input-capture" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
