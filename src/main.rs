@@ -367,18 +367,24 @@ fn settings_command(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// This machine's shared folder (D-44), if one is set and can be shared. Failing only turns
-/// the shared folder off: everything else still works.
-fn start_folder(dir: &std::path::Path, saved: &settings::Settings) -> gremlan_files::Host {
-    use gremlan_files::{ChangeLog, Host, SharedFolder};
-
-    // Not built for receiving on Windows yet: refused here, so nothing is ever offered.
+/// The folder a receiving machine shares. Not built for receiving on Windows yet (D-87): there
+/// it is refused here, so nothing is ever offered. The PC's own folder when it controls
+/// (`start_folder` from `control`) is unaffected.
+#[cfg(any(target_os = "linux", windows))]
+fn receive_folder(dir: &std::path::Path, saved: &settings::Settings) -> gremlan_files::Host {
     if cfg!(windows) {
         if saved.share.is_some() {
             println!("Shared folder: not available when receiving on Windows yet.");
         }
-        return Host::none();
+        return gremlan_files::Host::none();
     }
+    start_folder(dir, saved)
+}
+
+/// This machine's shared folder (D-44), if one is set and can be shared. Failing only turns
+/// the shared folder off: everything else still works.
+fn start_folder(dir: &std::path::Path, saved: &settings::Settings) -> gremlan_files::Host {
+    use gremlan_files::{ChangeLog, Host, SharedFolder};
 
     let Some(path) = &saved.share else {
         return Host::none();
@@ -772,7 +778,7 @@ fn receive(args: &[String]) -> Result<(), String> {
     )
     .with_edge_keys(edge.clone())
     .with_extend_window(saved.extend_window)
-    .with_folder(start_folder(&dir, &saved));
+    .with_folder(receive_folder(&dir, &saved));
     if let Some(clipboard) = clipboard {
         receiver = receiver.with_clipboard(
             clipboard,
