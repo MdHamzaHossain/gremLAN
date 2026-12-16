@@ -162,6 +162,9 @@ Diagrams: [overview](docs/diagrams/overview.md), [pairing](docs/diagrams/pairing
 
 ## Documents
 
+- [`docs/FEATURES.md`](docs/FEATURES.md): everything gremLAN does, and where each feature was
+  tried.
+- [`docs/COMMANDS.md`](docs/COMMANDS.md): every command, option, key and setting.
 - [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md): who might lie to a machine, what they'd gain,
   what stops them, and what is built so far.
 - [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md): every feature on every machine: tested,

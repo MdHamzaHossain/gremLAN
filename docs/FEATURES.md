@@ -1,0 +1,98 @@
+# Features
+
+What gremLAN does in v1, what protects it, and where each feature has been tried. A Windows PC
+controls one Linux laptop at a time (several laptops can wait at once; the PC holds one
+`control` at a time), and the machines share a clipboard and a folder each. Every command is in
+[`COMMANDS.md`](COMMANDS.md). Every claim here has a test or a cell in
+[`TEST_MATRIX.md`](TEST_MATRIX.md); the rules that protect you are in
+[`THREAT_MODEL.md`](THREAT_MODEL.md).
+
+**Tested on:** a Windows 11 PC, a ThinkPad T490s (Fedora, GNOME on Wayland) and an Acer laptop
+(Kali, GNOME on Wayland). Where the matrix shows only the T490s, Kali is assumed to behave the
+same, since it runs the same code (Hamza, D-66). Wherever a feature says *tested*, the date and
+the machine are in the matrix.
+
+## Safety, first
+
+- **Every rule is enforced on the machine being controlled**, at the protocol layer. The PC
+  cannot skip a check by being modified, because no check runs on the PC.
+- **Nothing travels unencrypted.** Noise XX with pinned device keys: a device is known only by the
+  key its handshake proved, and the PC checks the laptop's key before revealing its own.
+- **Pairing alone allows nothing.** Input needs the permission *and* a grant from the laptop's
+  user for this connection.
+- **Fail closed.** If the laptop can't tell whether it is locked, it counts as locked. A silent
+  connection is ended after 15 seconds and every held key is released.
+- **Each rule is tested to allow, to deny, and to fail when deliberately broken.**
+
+## Pairing and trust
+
+| Feature | Notes |
+|---|---|
+| Pairing by a 6-digit code compared on both screens | Both sides must say yes. Tested PC <-> T490s. |
+| Pinned device keys | Unknown keys are refused before any message is read. |
+| Separate permissions per device | Input; clipboard in; clipboard out; shared folder (none, read or modify). Changed by pairing again. |
+| Connect by IP address | There is no discovery in v1; this is the only way. |
+
+## Mouse and keyboard (PC controls the laptop)
+
+| Feature | Notes |
+|---|---|
+| Control a Linux laptop's mouse and keyboard | Windows low-level hooks on the PC; a `uinput` virtual device on the laptop, so it works on X11 and Wayland alike. Tested PC -> T490s. |
+| Cross by the screen edge | `--side` says where the laptop sits. Tested. |
+| Switch hotkey (Ctrl+Alt+Shift+G) | Always brings input back to the PC. Tested. |
+| Edge crossing only while chosen keys are held | `settings edge <keys>`; each machine chooses its own edges. Tested on the T490s. |
+| Kill switch (Ctrl+Alt+Shift+K) | Input back at once, connection closed, the laptop must allow again. Tested. |
+| A time-limited grant | You choose, per connection: an hour, or 1 to 480 minutes. It ends on disconnect. |
+| A minute's warning, then an extension | When the grant runs out, input comes back to the laptop; within the extend window (30 s) you may extend by typing a fresh 4-digit code. No answer ends control. Tested PC -> T490s. |
+| The controlling PC can't renew itself | It is never asked about again while it holds the grant; another device asking while one controls pauses the first one's input and needs the code. Unit-tested (D-61). |
+| "Controlled by `<device>`" | A desktop notification plus a terminal line (`settings notifications off` removes only the notification). Tested. |
+| Locked laptop: nothing injected | And the PC takes input back at once and says so. Tested on the T490s and Kali. |
+| Locked PC: nothing crosses | The PC's lock screen still feeds the mouse hook, so gremLAN checks the session every 200 ms. Tested; a UAC prompt captures nothing. |
+| A refusal pauses asking | After you say no, that device isn't asked again for a minute. |
+| Dangerous keys blocked | Magic SysRq and power keys are never injected. |
+
+## Clipboard
+
+| Feature | Notes |
+|---|---|
+| Text, both ways | Shortcut (Ctrl+Alt+Shift+C) on the PC, `send` and `get` in the terminal. Tested PC <-> T490s. |
+| Automatic mode | `settings clipboard auto`: shares on crossing, only when something new was copied. Tested. |
+| Secrets stay put | A copy marked secret by a password manager is never sent, and a per-app ignore list covers the rest (`clipboard-ignore`). Tested on the PC and with KeePassXC on the laptop. |
+| Size cap | A very large clipboard is refused, not truncated. |
+| A permission per direction | Set at pairing. On GNOME the laptop asks permission each time `receive` starts. |
+
+## Shared folder
+
+One shared folder per machine, chosen with `settings share`. Everything is checked by the machine
+that owns the folder.
+
+| Feature | Notes |
+|---|---|
+| Browse and download | `ls`, `download`: a file or a whole folder, never overwriting. Tested PC -> T490s (about 11 MB/s). |
+| Upload, replace, make folders, delete | `upload`, `upload --replace`, `mkdir`, `delete`; need *modify*. Tested. |
+| Names and paths | Bangla and emoji names, the longest names and paths, and nested new folders all tested. |
+| Cancel | `cancel` stops a transfer and keeps nothing half-written. Tested. |
+| A change log | Changes are logged with version numbers. |
+| Refused cleanly | A device with no folder access, or read only, is refused. Tested. |
+| Links are never followed or sent | Downloads are marked like a browser's on Windows, so Windows warns before running a downloaded program. |
+
+## Running it
+
+| Feature | Notes |
+|---|---|
+| `receive` stops by itself | After `receive-timeout` minutes with nobody connected (30; 0 never), or with `--once` when the first session ends. Tested on the T490s. |
+| Several laptops waiting | Two laptops can both be `receive`-ing; the PC controls one at a time. Tested (a self-test of both at once). |
+| Settings you can change | `settings` shows and edits them; a wrong value is refused, never guessed. |
+| Release builds | `scripts/release.sh`: a Windows exe (about 1 MB) and a static Linux binary (about 3.3 MB) with `SHA256SUMS`. Unsigned. |
+
+## Not in v1
+
+- The laptop controlling the PC, and laptops controlling each other. The PC is the hub in v1;
+  v2 aims for links that are each one-way, with no host and no server.
+- A graphical interface (planned after v1) and finding devices on the network by themselves.
+- Windows as a receiver, macOS, X11-specific testing, screen sharing and chat.
+- Two `gremlan control` at once on one PC (both would grab the mouse).
+- Old copies: the shared folder keeps none (replacing or deleting is final, and the log
+  records it).
+
+See the README's known limitations for the rest.

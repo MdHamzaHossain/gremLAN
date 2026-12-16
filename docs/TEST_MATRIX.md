@@ -13,6 +13,10 @@ was root-only until Hamza's uaccess rule and a reboot (then `user:rot:rw`). Shar
 rows on Kali are covered only by the automated suite (352/352, real files on Kali's disk); Hamza
 chose not to repeat them by hand, as the code is the same as on the T490s.
 
+**Kali rule (Hamza, D-66):** where a feature was tested on the T490s, Kali is assumed to behave
+the same, since both run the same code. A Kali cell stays "not yet tried" until it runs there;
+the docs (`FEATURES.md`) just don't repeat the gap.
+
 | Feature | PC -> T490s | PC -> Acer (Ubuntu, until 2026-12-15) | PC -> Kali | Notes |
 |---|---|---|---|---|
 | Workspace unit tests (`scripts/test-linux.sh`) | tested 2026-12-15, 216/216 (after `0898756`) | tested 2026-12-15, 194/194 | tested 2026-12-16, 352/352 (after `0557278`) | Fedora 44 kernel 7.3.4; Ubuntu 26.04.1 kernel 7.0.0. Static musl binaries built on the PC Kali Rolling kernel 7.1.5 (zsh login shell: script fixed for it). |

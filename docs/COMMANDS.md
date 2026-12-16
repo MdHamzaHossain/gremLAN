@@ -1,0 +1,149 @@
+# Commands
+
+Every command gremLAN has. The same list is printed by `gremlan` with no arguments. Where each
+runs: **PC** is Windows, **Laptop** is Linux, **Either** runs on both.
+
+## The five commands
+
+| Command | Runs on | What it does |
+|---|---|---|
+| `gremlan pair --listen [--port N] [--name NAME]` | Either | Waits up to 2 minutes for another device to pair. Run this first. |
+| `gremlan pair <address> [--port N] [--name NAME]` | Either | Pairs with a device that is listening. |
+| `gremlan receive [--port N] [--screen WxH] [--edge E] [--once]` | Laptop | Lets paired devices ask for control, and serves the clipboard and shared folder. |
+| `gremlan control <address> [--port N] [--side S] [--edge E] [--hotkey K]` | PC | Controls a paired laptop. |
+| `gremlan devices` | Either | Shows this device's key, where its files are, and the paired devices. |
+| `gremlan settings ...` | Either | Shows or changes this machine's settings (below). |
+| `gremlan --version` | Either | Prints the version. |
+
+The default port is 4250 (TCP). It must be reachable on the laptop.
+
+### Pairing
+
+1. On the first device: `gremlan pair --listen`.
+2. On the second: `gremlan pair <first device's IP address>`.
+3. Both show the same 6-digit code. Each side must say `y` after comparing the two screens.
+4. Each side then answers what the *other* device may do with this one (none of it is allowed
+   until you say yes):
+   - ask for control of the mouse and keyboard (you are still asked each time it connects);
+   - put text into this clipboard;
+   - receive this clipboard (a copy marked secret by a password manager is never sent);
+   - use this machine's shared folder: `none`, `read` (browse and download) or `modify` (also
+     upload, replace and delete).
+
+Pairing again with the same device replaces what it was allowed.
+
+### `receive` (laptop)
+
+| Option | Meaning |
+|---|---|
+| `--port N` | Listen on a different port. |
+| `--screen WxH` | Give the screen size if it can't be found, for example `1920x1080`. |
+| `--edge E` | How *this* screen's edge is crossed back to the PC, for this run only (same values as the `edge` setting). |
+| `--once` | Stop when the first session ends. |
+
+When a paired PC asks for control, the terminal asks:
+
+```
+"PC" asks to control this machine's mouse and keyboard.
+Allow? [y = 1 hour / a number of minutes (max 480) / N]
+```
+
+- `y` allows an hour; `30` allows 30 minutes; anything else (or just Enter) refuses. After a
+  refusal that device isn't asked again for a minute.
+- A minute before the grant runs out you get a warning. When it runs out, input comes back to the
+  laptop and you may extend it within the **extend window** (30 seconds by default) by typing the
+  4-digit code shown (`4821` for an hour, `4821 30` for 30 minutes). You get 3 tries; Enter alone
+  says no.
+- If *another* device asks while one is controlling, that one's input pauses and you must type
+  the code to allow it. The device in control can never ask for more time itself.
+- `receive` keeps waiting for the next connection until nobody has been connected for
+  `receive-timeout` minutes (30 by default), or Ctrl+C.
+
+### `control` (PC)
+
+| Option | Meaning |
+|---|---|
+| `--port N` | The laptop's port, if not 4250. |
+| `--side right\|left\|top\|bottom` | Where the laptop sits next to the PC's screen (default `right`). |
+| `--edge E` | How the PC's screen edge crosses, for this run only. |
+| `--hotkey K` | The switch hotkey, for this run only (for example `leftctrl+leftshift+g`). |
+
+Keys while it runs:
+
+| Keys | What happens |
+|---|---|
+| Move the cursor past the edge on the `--side` | Crosses to the laptop. |
+| Ctrl+Alt+Shift+G | Switches between the PC and the laptop. Always brings input back. |
+| Ctrl+Alt+Shift+K | **Kill switch.** Input back at once, the connection closes, `control` exits. The laptop must allow again. |
+| Ctrl+Alt+Shift+C | Shares the clipboard of the machine the pointer is on. |
+
+(Those are the defaults; each can be changed with `settings`.)
+
+## Typing commands while `control` or `receive` runs
+
+These work on both sides. Type them in the terminal where gremLAN is running.
+
+### Clipboard
+
+| Command | What happens |
+|---|---|
+| `send` | Sends this machine's clipboard text to the other one. |
+| `get` | Asks for the other machine's clipboard (typed on the PC). |
+
+### The other machine's shared folder
+
+| Command | What happens |
+|---|---|
+| `ls [path]` | Lists a folder there. |
+| `download <path> [folder here]` | Downloads a file or a whole folder into Downloads unless you name a folder. Never overwrites (`name (1)`). |
+| `upload [--replace] <file or folder> [there]` | Like `cp`: `there` is a folder to put it in, or its full new path (missing folders are made). Needs *modify*. An existing file is replaced only with `--replace`. |
+| `mkdir <path>` | Makes every missing folder on the way. Needs *modify*. |
+| `delete <path>` | Deletes a file, or a folder and everything in it. Needs *modify*. |
+| `cancel` | Stops the transfer; nothing half-written is kept. |
+
+Paths use `/` or `\`. Quote paths with spaces. Links are never followed or sent.
+
+## Settings
+
+`gremlan settings` shows every setting. They are saved in a plain text file in gremLAN's own
+folder (`gremlan devices` prints it); `#` starts a comment. A wrong value is refused, never
+guessed.
+
+Keys are physical keys named as in Linux's input codes (`leftctrl`, `a`, `f5`, or `key<n>`).
+`ctrl`, `shift`, `alt` and `win` mean the left one. `record` (Windows only) lets you press the
+keys and let go.
+
+| Command | Default | What it does |
+|---|---|---|
+| `settings edge auto\|<keys>\|record` | `auto` | Crossing out of this machine's screen: on touch, or only while the keys are held. |
+| `settings hotkey <keys>\|record` | Ctrl+Alt+Shift+G | The switch hotkey. |
+| `settings killswitch <keys>\|record` | Ctrl+Alt+Shift+K | The kill switch. It must differ from the hotkey by at least one key each way. |
+| `settings clipboard manual\|auto` | `manual` | `auto` also shares the clipboard on crossing, only when something new was copied. |
+| `settings clipboard-shortcut <keys>\|record` | Ctrl+Alt+Shift+C | Shares the clipboard of the machine the pointer is on. |
+| `settings clipboard-ignore <a.exe, b.exe>` | KeePass, KeePassXC, 1Password, Bitwarden | Programs whose copies never leave this machine. |
+| `settings share <full folder path>\|none` | `none` | The one folder paired devices may use, as each was allowed at pairing. |
+| `settings extend-window <seconds>\|off` | 30 | Laptop: how long you have to extend control after it runs out (at most 300; `off`: it just ends). |
+| `settings notifications on\|off` | `on` | Laptop: desktop notifications. The terminal lines stay either way. |
+| `settings receive-timeout <minutes>\|0` | 30 | Laptop: `receive` stops after this long with nobody connected (at most a week; `0` or `never`: no limit). |
+
+`extend-window`, `notifications`, `receive-timeout` and `share` take effect the next time
+`receive` (or `control`) starts.
+
+## Setting up a laptop, once
+
+So gremLAN can create its virtual mouse and keyboard without root:
+
+```sh
+echo 'KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"' \
+  | sudo tee /etc/udev/rules.d/60-gremlan-uinput.rules
+sudo udevadm control --reload && sudo udevadm trigger   # or log out and in
+```
+
+## Developer commands
+
+| Command | What it shows |
+|---|---|
+| `cargo test --workspace` | Every test that runs on this OS. |
+| `scripts/test-linux.sh user@laptop` | Cross-builds and runs the tests on a Linux machine over SSH (it replaces `~/gremlan-test` there). |
+| `scripts/release.sh` | Builds both binaries into `dist/` with `SHA256SUMS`. Signs and uploads nothing. |
+| `cargo run -p input-capture --example capture_print -- 30` | Windows: prints captured input for 30 s, then gives it back. |
