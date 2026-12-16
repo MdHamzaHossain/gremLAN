@@ -14,6 +14,9 @@ gremLAN is original code. These projects shaped it; each idea is listed with whe
 - Trust as a list of authorized peer key fingerprints kept by the listening machine, shown to
   people as a fingerprint to compare (`gremlan-trust`). Lan Mouse pins DTLS certificates; we pin
   Noise static keys.
+- Capturing on GNOME's Wayland through the InputCapture portal's pointer barriers, with the input
+  arriving over libei (`input-capture/src/portal.rs`). Known from Lan Mouse's design, not read from
+  its code; the crossing decisions in `input-capture/src/portal_crossing.rs` are our own.
 
 ## The Noise Protocol Framework (public domain) - https://noiseprotocol.org/noise.html
 - The XX handshake, the prologue to bind our protocol version, and channel binding through the
@@ -44,6 +47,24 @@ Idea only, from its documentation, not its code.
 - The Clipboard portal, attached to a Remote Desktop session, is how a program reaches the
   clipboard on GNOME's Wayland. We call its published interface; the session with no devices is
   our own finding, tested on GNOME 50.6 (`gremlan-clipboard/src/portal.rs`).
+
+## XDG Desktop Portal: InputCapture (specification) - https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.InputCapture.html
+- Sessions, zones, pointer barriers, activation and release, and the libei connection the input
+  arrives on. GNOME refusing a barrier between two monitors is our own finding, on GNOME 50.6
+  (D-89).
+
+## ashpd (MIT) - https://github.com/bilelmoussaoui/ashpd
+- The order of calls in its documented InputCapture example (session, libei connection,
+  handshake, zones, barriers, enable, activation loop, release), which `input-capture/src/portal.rs`
+  follows. We use ashpd and reis as libraries.
+
+## Fonts (SIL Open Font License 1.1), shipped unchanged in `gremlan-app/ui/fonts/`
+- B612 and B612 Mono, Copyright 2012 The B612 Project Authors (https://github.com/polarsys/b612).
+  Licence: `gremlan-app/ui/fonts/OFL-B612.txt`.
+- Big Shoulders Stencil, Copyright 2019 The Big Shoulders Project Authors
+  (https://github.com/xotypeco/big_shoulders). Licence: `gremlan-app/ui/fonts/OFL-BigShouldersStencil.txt`.
+- Downloaded 2026-12-16 from https://github.com/google/fonts (`ofl/b612`, `ofl/b612mono`,
+  `ofl/bigshouldersstencil`).
 
 ## Microsoft documentation
 - "Cloud Clipboard and Clipboard History Formats" -

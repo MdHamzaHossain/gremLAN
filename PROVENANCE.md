@@ -1,6 +1,7 @@
 # Provenance
 
-Every idea or piece taken from another project. Kind is `idea` or `code`. No code has been taken.
+Every idea or piece taken from another project. Kind is `idea`, `code` or `asset` (a file shipped
+unchanged under its own licence). No code has been taken.
 
 | Source | Link | Licence | Kind | What we took | Our file |
 |---|---|---|---|---|---|
@@ -23,3 +24,8 @@ Every idea or piece taken from another project. Kind is `idea` or `code`. No cod
 | systemd-logind docs | https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html | docs | idea | `LockedHint` property as the lock state; unknown counts as locked is our own | `src/desktop.rs` |
 | xdg-user-dirs | https://www.freedesktop.org/wiki/Software/xdg-user-dirs/ | docs | idea | `XDG_DOWNLOAD_DIR` in `user-dirs.dirs` | `src/config.rs` |
 | POSIX `cp` | https://pubs.opengroup.org/onlinepubs/9699919799/utilities/cp.html | docs | idea | Destination rule: existing folder gets it inside, else the path is the new name | `src/folder_commands.rs` |
+| Lan Mouse `4819d87` | https://github.com/feschber/lan-mouse | GPL-3.0-or-later | idea | Capture on GNOME Wayland through the InputCapture portal's barriers, input over libei. Known from its design, not read from its code; the crossing decisions are our own | `input-capture/src/portal.rs` |
+| XDG InputCapture portal | https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.InputCapture.html | docs | idea | Sessions, zones, barriers, activation, release, the libei connection. Outer-edge-only barriers are our finding (D-89) | `input-capture/src/portal.rs`, `input-capture/src/portal_crossing.rs` |
+| ashpd 0.14 docs | https://docs.rs/ashpd/0.14.3/ashpd/desktop/input_capture/ | MIT | idea | The call order of its documented InputCapture example | `input-capture/src/portal.rs` |
+| B612, B612 Mono | https://github.com/polarsys/b612 (via github.com/google/fonts) | OFL-1.1 | asset | The fonts, unchanged, with their licence | `gremlan-app/ui/fonts/` |
+| Big Shoulders Stencil | https://github.com/xotypeco/big_shoulders (via github.com/google/fonts) | OFL-1.1 | asset | The font, unchanged, with its licence | `gremlan-app/ui/fonts/` |
