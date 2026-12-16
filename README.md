@@ -11,23 +11,24 @@ letting another machine type on yours is remote code execution: every permission
 the machine being controlled, and nothing travels unencrypted.
 
 > **Status: in development, working between the author's machines.** A Windows PC controls a
-> Fedora laptop or a Kali laptop (one at a time), and they share a clipboard and a folder each. Not released yet. What has run on
-> which machine is in [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md).
+> Fedora laptop or a Kali laptop (one at a time), and they share a clipboard and a folder each.
+> Not released yet. What has run on which machine is in
+> [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md).
 
-**364 tests pass on the Windows PC and 368 on each Linux laptop** (Fedora 44, Kali),
+**375 tests pass on the Windows PC and 379 on each Linux laptop** (Fedora 44, Kali),
 and every security rule has been broken on purpose once to see a test fail.
 
 ## Features
 
 | Feature (v1) | State |
 |---|---|
-| Windows PC controls a Linux laptop's mouse and keyboard (tested on GNOME, Wayland) | Capture and injection built and tested on the machines; network link in progress |
+| Windows PC controls a Linux laptop's mouse and keyboard over the network (GNOME, Wayland) | Built; tested PC -> T490s; on Kali by a self-test and by crossing to it while locked |
 | Cross by the screen edge, or with a hotkey (Ctrl+Alt+Shift+G) that always brings input back | Built; tested PC -> T490s (cross, return by edge, cross again, hotkey) |
 | Kill switch (Ctrl+Alt+Shift+K): input back at once, connection closed, the laptop must allow again | Built; tested PC -> T490s |
 | Each machine chooses its own edges: cross on touch, or only while chosen keys are held; hotkey changeable (`gremlan settings`) | Built, unit-tested; not yet run between machines |
 | Pairing by a 6-digit code compared on both screens; device keys pinned | Built; tested PC <-> T490s |
 | Per-device permissions (input, clipboard each way, shared folder read or modify, each separate) and a time-limited input grant | Built, tested |
-| A minute's warning before the grant runs out; then input comes back to the laptop, and its user may extend control within 30 s by typing a 4-digit code shown on the laptop (`extend-window`). The controlling PC can't ask for more time itself, and another device asking while one controls needs the code too | Built; extending and running out tested PC -> T490s |
+| A minute's warning before the grant runs out; then input comes back to the laptop, and its user may extend control within 30 s by typing a 4-digit code shown on the laptop (`extend-window`). The controlling PC can't ask for more time itself, and another device asking while one controls needs the code too (3 tries) | Built; extending and running out tested PC -> T490s; the 4-digit code and the rules for asking while in control are unit-tested, not yet run between machines |
 | "Controlled by <device>" shown on the laptop; no input while it is locked, and the PC takes input back when it is | Built; nothing injected while locked tested on the T490s (Hamza); the take-back (D-55) tested on Kali |
 | Shared clipboard (text, manual hotkey, automatic opt-in that sends only a new copy) | Works PC <-> laptop (shortcut both ways, `send`/`get`, auto mode; a secret-marked copy refused on the PC). On GNOME the laptop asks permission each time `receive` starts |
 | One shared folder per machine: browse, download, and (with modify) upload, replace, make folders, delete; changes logged with version numbers | Built; list, download, upload (to a new nested path too), replace, nested folders, delete, cancel, whole folders, Bangla and emoji names, the longest names and paths, and refusal without access tested PC -> T490s (about 11 MB/s); the laptop using the PC's folder not yet tried |
@@ -49,7 +50,7 @@ Then:
 |---|---|---|
 | Laptop | `gremlan pair --listen` | waits 2 minutes for the PC; asks you to compare a 6-digit code and whether the PC may ask for control |
 | PC | `gremlan pair <laptop-ip>` | shows the same code; both sides must say yes |
-| Laptop | `gremlan receive` | waits for the PC; asks "allow?" each time it connects (1 hour by default) |
+| Laptop | `gremlan receive` | waits for the PC; asks "allow?" each time it connects (1 hour by default). If another device already controls the laptop, you type a code instead. Keeps waiting for the next connection after control ends; Ctrl+C stops it |
 | PC | `gremlan control <laptop-ip> --side right` | move past the right edge to cross; Ctrl+Alt+Shift+G comes back; Ctrl+Alt+Shift+K ends control and disconnects |
 | Either | `gremlan devices` | this device's key and the paired devices |
 | Either | `gremlan settings` | this machine's settings: `edge` (how its own screen's edges cross) and `hotkey` |
@@ -149,6 +150,10 @@ Diagrams: [overview](docs/diagrams/overview.md), [pairing](docs/diagrams/pairing
   through the PC.
 - One laptop per `gremlan control`. Two at once on the same PC is untested and both would grab
   the mouse; quit one first.
+- Update the PC and the laptops together: a build that doesn't know a newer message closes the
+  connection rather than guess.
+- A device in control can do anything you could at the laptop, including start a program that
+  answers gremLAN's questions for it. Allow control only to your own devices.
 - GNOME's pointer acceleration can make the edge-return estimate drift; the hotkey always works.
 - An administrator or root on either machine can read the device key.
 - Tested so far on one Windows 11 PC, a Fedora 44 laptop and a Kali laptop (both GNOME). An
@@ -171,9 +176,10 @@ Rust; `snow` (Noise protocol), `windows-sys` (Windows API), `libc` (Linux), `zbu
 Full list with licences in [`THIRD_PARTY_LICENSES/`](THIRD_PARTY_LICENSES/README.md).
 
 **AI tools used:** Claude Code (Claude Opus and Sonnet) wrote the code with Hamza directing and
-reviewing; Puku reviewed the design and code for security issues (its findings that came with a
-failing case were fixed); GitHub Copilot gave a second opinion on the threat model; Kiro
-audited licences, credits and these claims.
+reviewing; Puku and GitHub Copilot reviewed the design and code for security issues (findings
+that came with a failing case were fixed, such as the controlling PC being able to renew its
+own control); Copilot also gave a second opinion on the threat model; Kiro audited licences,
+credits and these claims.
 
 ## Author
 
