@@ -1,8 +1,9 @@
 # gremLAN
 
 **A gremlin in your LAN that moves your cursor, spills your clipboard onto the other laptop and
-eats the wrong keystrokes.** The name fits the mischief of one mouse controlling three machines;
-the design makes sure the gremlin only does what you let it.
+eats the wrong keystrokes.** One mouse for all your machines is the mischief; in v1 that means a
+Windows PC controlling one Linux laptop at a time. The design makes sure the gremlin only does
+what you let it.
 
 gremLAN makes your own machines act like one workspace: one mouse and keyboard across a Windows
 PC and Linux laptops, then a shared clipboard and files. It is built secure by design, because
@@ -10,10 +11,10 @@ letting another machine type on yours is remote code execution: every permission
 the machine being controlled, and nothing travels unencrypted.
 
 > **Status: in development, working between the author's machines.** A Windows PC controls a
-> Fedora laptop, and they share a clipboard and a folder each. Not released yet. What has run on
+> Fedora laptop or a Kali laptop (one at a time), and they share a clipboard and a folder each. Not released yet. What has run on
 > which machine is in [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md).
 
-**344 tests pass on the Windows PC and 348 on the Linux laptop** (Fedora 44),
+**364 tests pass on the Windows PC and 368 on each Linux laptop** (Fedora 44, Kali),
 and every security rule has been broken on purpose once to see a test fail.
 
 ## Features
@@ -143,11 +144,15 @@ Diagrams: [overview](docs/diagrams/overview.md), [pairing](docs/diagrams/pairing
 - The shared folder keeps no old copies: replacing or deleting is final (the log records it).
 - If `gremlan control` exits mid-transfer (kill switch, grant ended), a hidden `.gremlan-…`
   temporary file can stay behind; it is never listed and can be deleted.
-- Only one direction in v1: the PC controls the laptops, not the other way round.
+- Only one direction in v1: the PC controls the laptops, not the other way round, and the
+  laptops don't talk to each other: a clipboard or file goes from one laptop to the other
+  through the PC.
+- One laptop per `gremlan control`. Two at once on the same PC is untested and both would grab
+  the mouse; quit one first.
 - GNOME's pointer acceleration can make the edge-return estimate drift; the hotkey always works.
 - An administrator or root on either machine can read the device key.
-- Tested so far on one Windows 11 PC and a Fedora 44 laptop (GNOME). An Ubuntu 26.04 laptop
-  ran the earlier tests until it left the test set.
+- Tested so far on one Windows 11 PC, a Fedora 44 laptop and a Kali laptop (both GNOME). An
+  Ubuntu 26.04 laptop ran the earlier tests until it left the test set.
 
 ## Documents
 
