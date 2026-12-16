@@ -55,6 +55,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_XBUTTONUP, XBUTTON1, XBUTTON2,
 };
 
+use crate::controls::{Action, Shortcuts};
 use crate::crossing::{Crossing, Focus, HoldKeys, Rect};
 use crate::error::CaptureError;
 use crate::hotkey::Hotkey;
@@ -82,14 +83,6 @@ const BTN_SIDE: u16 = 0x113;
 const BTN_EXTRA: u16 = 0x114;
 
 /// A running capture. Dropping it removes the hooks and returns input to this machine.
-/// Something the user asked for with a shortcut, for the owner of the capture to do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
-    /// the clipboard shortcut: share the clipboard of the machine the pointer is on (`PC`: this
-    /// one)
-    ShareClipboard { screen: ScreenId },
-}
-
 pub struct WindowsCapture {
     thread_id: u32,
     events: Receiver<(ScreenId, Event)>,
@@ -120,16 +113,6 @@ enum Screens {
         layout: Layout,
         leave_keys: Vec<Vec<u16>>,
     },
-}
-
-/// The shortcuts the hooks watch for.
-pub struct Shortcuts {
-    /// switch machines: back and forth with one laptop, the cycle with several
-    pub hotkey: Hotkey,
-    /// back to this machine in one press (D-79)
-    pub home: Hotkey,
-    pub kill: Hotkey,
-    pub clipboard: Hotkey,
 }
 
 impl WindowsCapture {
