@@ -116,7 +116,7 @@ struct Running {
     stdin: ChildStdin,
 }
 
-/// One child at a time: `gremlan control` or `gremlan receive`, run as the terminal would.
+/// One child at a time: `gremlan control`, run as the terminal would.
 #[derive(Default)]
 pub struct Runner {
     running: Mutex<Option<Running>>,
@@ -141,14 +141,11 @@ pub fn gremlan_binary() -> Result<PathBuf, String> {
         .ok_or_else(|| format!("{name} was not found next to the window"))
 }
 
-/// The only two things the window may run.
+/// The only thing the window may run: control. It is one-way (D-86): laptops receive in the terminal.
 pub fn subcommand(kind: &str) -> Result<&'static str, String> {
     match kind {
         "control" => Ok("control"),
-        "receive" => Ok("receive"),
-        other => Err(format!(
-            "the window can start control or receive, not {other}"
-        )),
+        other => Err(format!("the window can start control, not {other}")),
     }
 }
 
@@ -165,7 +162,7 @@ impl Runner {
         lock(&self.running).as_ref().map(|r| r.child.id())
     }
 
-    /// Start `gremlan control` or `gremlan receive`: nothing else can be named.
+    /// Start `gremlan control`: nothing else can be named.
     pub fn start_gremlan(&self, kind: &str) -> Result<(), String> {
         let subcommand = subcommand(kind)?;
         self.start(&gremlan_binary()?, &[subcommand])
