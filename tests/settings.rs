@@ -442,3 +442,86 @@ fn a_layout_that_is_unclear_is_refused() {
     let seventeen = format!("{}; l16@192.0.2.16 right", sixteen.join("; "));
     assert!(parse_layout(&seventeen).is_err(), "17 laptops");
 }
+
+fn words(text: &str) -> Vec<String> {
+    text.split_whitespace().map(String::from).collect()
+}
+
+fn no_recording() -> Result<Vec<u16>, String> {
+    Err("not recording in a test".into())
+}
+
+/// The terminal and the window both change settings through `settings::change`: a good change is
+/// saved and read back; a bad one, or one that clashes, changes nothing, in memory or on disk.
+#[test]
+fn change_saves_a_good_value_and_leaves_everything_alone_on_a_bad_one() {
+    let dir = std::env::temp_dir().join(format!("gremlan-change-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut current = Settings::default();
+
+    let note = settings::change(
+        &dir,
+        &mut current,
+        &words("notifications off"),
+        &mut no_recording,
+    );
+    assert!(note.unwrap().unwrap().contains("Saved"));
+    assert!(!current.notifications);
+    assert!(
+        !settings::load(&dir).unwrap().notifications,
+        "saved to disk"
+    );
+
+    assert_eq!(
+        settings::change(&dir, &mut current, &[], &mut no_recording),
+        Ok(None),
+        "nothing to change"
+    );
+    let keys = settings::change(
+        &dir,
+        &mut current,
+        &words("home leftctrl+f9"),
+        &mut no_recording,
+    );
+    assert!(keys.is_ok());
+    assert_eq!(current.home, settings::parse_keys("leftctrl+f9").unwrap());
+
+    let before = current.clone();
+    for bad in [
+        "notifications maybe",
+        "extend-window 99999",
+        "hotkey leftctrl+leftalt+leftshift+k", // clashes with the kill switch
+        "layout nobody@192.0.2.1 sideways",
+        "clipboard sometimes",
+    ] {
+        assert!(
+            settings::change(&dir, &mut current, &words(bad), &mut no_recording).is_err(),
+            "{bad}"
+        );
+        assert_eq!(current, before, "{bad} changed the settings");
+    }
+    assert_eq!(
+        settings::load(&dir).unwrap(),
+        before,
+        "nothing bad was saved"
+    );
+    let unknown = settings::change(&dir, &mut current, &words("volume 11"), &mut no_recording);
+    assert_eq!(unknown, Err(settings::UNKNOWN_CHANGE.to_string()));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A key setting with no value reads the keys by recording (Windows only), and a failed
+/// recording changes nothing.
+#[test]
+fn change_records_keys_when_none_are_given() {
+    let dir = std::env::temp_dir().join(format!("gremlan-record-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut current = Settings::default();
+    let mut press = || Ok(vec![29, 61]);
+    assert!(settings::change(&dir, &mut current, &words("killswitch record"), &mut press).is_ok());
+    assert_eq!(current.kill_switch, vec![29, 61]);
+    let before = current.clone();
+    assert!(settings::change(&dir, &mut current, &words("home"), &mut no_recording).is_err());
+    assert_eq!(current, before);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -261,6 +261,86 @@ impl Settings {
     }
 }
 
+/// What `change` says for words it doesn't know.
+pub const UNKNOWN_CHANGE: &str = "unknown settings command";
+
+/// Change one setting by name, as `gremlan settings <name> <value...>` does, and save it. The
+/// terminal and the window both call this, so they can't disagree about what a value means.
+/// `args` empty changes nothing (`Ok(None)`). Otherwise `Ok(Some(note))`: what to tell the user.
+/// Key settings with no value, or `record`, call `record` to read the keys (Windows only).
+pub fn change(
+    dir: &Path,
+    current: &mut Settings,
+    args: &[String],
+    record: &mut dyn FnMut() -> Result<Vec<u16>, String>,
+) -> Result<Option<&'static str>, String> {
+    const SAVED: &str = "Saved.";
+    const AT_START: &str = "Saved. It takes effect when gremlan receive next starts.";
+    let note = match args {
+        [] => return Ok(None),
+        [name, mode] if name == "clipboard" => {
+            current.clipboard_auto = parse_clipboard_mode(mode)?;
+            SAVED
+        }
+        [name, folder @ ..] if name == "share" && !folder.is_empty() => {
+            // Unquoted spaces arrive as separate words.
+            let share = parse_share(&folder.join(" "))?;
+            if let Some(path) = &share {
+                gremlan_files::SharedFolder::open(path, dir)?;
+            }
+            current.share = share;
+            "Saved. It takes effect when gremlan receive or control next starts."
+        }
+        [name, value] if name == "notifications" => {
+            current.notifications = parse_on_off(value)?;
+            AT_START
+        }
+        [name, minutes] if name == "receive-timeout" => {
+            current.receive_timeout = parse_receive_timeout(minutes)?;
+            AT_START
+        }
+        [name, seconds] if name == "extend-window" => {
+            current.extend_window = parse_extend_window(seconds)?;
+            AT_START
+        }
+        [name, entries @ ..] if name == "layout" && !entries.is_empty() => {
+            current.layout = parse_layout(&entries.join(" "))?;
+            SAVED
+        }
+        [name, apps @ ..] if name == "clipboard-ignore" => {
+            current.clipboard_ignore = parse_apps(&apps.join(" "))?;
+            SAVED
+        }
+        [name, rest @ ..]
+            if rest.len() <= 1
+                && matches!(
+                    name.as_str(),
+                    "edge" | "hotkey" | "killswitch" | "home" | "clipboard-shortcut"
+                ) =>
+        {
+            let keys = match rest.first().map(String::as_str) {
+                None | Some("record") => record()?,
+                Some(text) if name == "edge" => parse_edge(text)?,
+                Some(text) => parse_keys(text)?,
+            };
+            let mut changed = current.clone();
+            match name.as_str() {
+                "edge" => changed.edge = keys,
+                "hotkey" => changed.hotkey = keys,
+                "killswitch" => changed.kill_switch = keys,
+                "home" => changed.home = keys,
+                _ => changed.clipboard_shortcut = keys,
+            }
+            changed.check_shortcuts()?;
+            *current = changed;
+            SAVED
+        }
+        _ => return Err(UNKNOWN_CHANGE.into()),
+    };
+    save(dir, current)?;
+    Ok(Some(note))
+}
+
 /// `none`, or the shared folder's path.
 pub fn share_text(share: &Option<PathBuf>) -> String {
     share

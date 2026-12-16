@@ -298,73 +298,13 @@ fn devices() -> Result<(), String> {
 fn settings_command(args: &[String]) -> Result<(), String> {
     let dir = config::config_dir()?;
     let mut current = settings::load(&dir)?;
-    match args {
-        [] => {}
-        [name, mode] if name == "clipboard" => {
-            current.clipboard_auto = settings::parse_clipboard_mode(mode)?;
-            settings::save(&dir, &current)?;
-            println!("Saved.");
+    match settings::change(&dir, &mut current, args, &mut record) {
+        Ok(Some(note)) => println!("{note}"),
+        Ok(None) => {}
+        Err(error) if error == settings::UNKNOWN_CHANGE => {
+            return Err(format!("{error}\n\n{USAGE}"))
         }
-        [name, folder @ ..] if name == "share" && !folder.is_empty() => {
-            // Unquoted spaces arrive as separate words.
-            let share = settings::parse_share(&folder.join(" "))?;
-            if let Some(path) = &share {
-                gremlan_files::SharedFolder::open(path, &dir)?;
-            }
-            current.share = share;
-            settings::save(&dir, &current)?;
-            println!("Saved. It takes effect when gremlan receive or control next starts.");
-        }
-        [name, value] if name == "notifications" => {
-            current.notifications = settings::parse_on_off(value)?;
-            settings::save(&dir, &current)?;
-            println!("Saved. It takes effect when gremlan receive next starts.");
-        }
-        [name, minutes] if name == "receive-timeout" => {
-            current.receive_timeout = settings::parse_receive_timeout(minutes)?;
-            settings::save(&dir, &current)?;
-            println!("Saved. It takes effect when gremlan receive next starts.");
-        }
-        [name, seconds] if name == "extend-window" => {
-            current.extend_window = settings::parse_extend_window(seconds)?;
-            settings::save(&dir, &current)?;
-            println!("Saved. It takes effect when gremlan receive next starts.");
-        }
-        [name, entries @ ..] if name == "layout" && !entries.is_empty() => {
-            current.layout = settings::parse_layout(&entries.join(" "))?;
-            settings::save(&dir, &current)?;
-            println!("Saved.");
-        }
-        [name, apps @ ..] if name == "clipboard-ignore" => {
-            current.clipboard_ignore = settings::parse_apps(&apps.join(" "))?;
-            settings::save(&dir, &current)?;
-            println!("Saved.");
-        }
-        [name, rest @ ..]
-            if rest.len() <= 1
-                && matches!(
-                    name.as_str(),
-                    "edge" | "hotkey" | "killswitch" | "home" | "clipboard-shortcut"
-                ) =>
-        {
-            let value = rest.first().map(String::as_str);
-            let keys = match value {
-                None | Some("record") => record()?,
-                Some(text) if name == "edge" => settings::parse_edge(text)?,
-                Some(text) => settings::parse_keys(text)?,
-            };
-            match name.as_str() {
-                "edge" => current.edge = keys,
-                "hotkey" => current.hotkey = keys,
-                "killswitch" => current.kill_switch = keys,
-                "home" => current.home = keys,
-                _ => current.clipboard_shortcut = keys,
-            }
-            current.check_shortcuts()?;
-            settings::save(&dir, &current)?;
-            println!("Saved.");
-        }
-        _ => return Err(format!("unknown settings command\n\n{USAGE}")),
+        Err(error) => return Err(error),
     }
     println!("Settings: {}", settings::settings_path(&dir).display());
     println!(
