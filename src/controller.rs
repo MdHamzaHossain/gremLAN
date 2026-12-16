@@ -23,6 +23,10 @@ use gremlan_trust::{
     Capability, Channel, ChannelReader, ChannelWriter, DeviceKey, PublicKey, TrustStore,
 };
 
+/// Longest a send to a controlled laptop may block before that laptop counts as gone. Sends
+/// only block once the socket's buffer is full, which a laptop that reads never lets happen.
+pub const CONTROL_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// How long to wait for the laptop to accept the TCP connection.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -83,9 +87,19 @@ pub fn request_control(
         Control::Ended => return Err(format!("{laptop_name} refused input")),
         other => return Err(format!("expected an answer, got {other:?}")),
     };
-    // From here the reader waits for `Ended` with no time limit; the laptop's side has one.
-    stream.set_read_timeout(None).map_err(|e| e.to_string())?;
     let (reader, writer) = channel.split().map_err(|e| e.to_string())?;
+    // Set on each half's own handle: on Windows each handle of a socket keeps its own timeouts.
+    // The reader waits for `Ended` with no time limit (the laptop's side has one). A laptop that
+    // stops reading (its `receive` suspended, the machine hung) fills the buffer: a send then
+    // fails instead of blocking `control` for every laptop.
+    reader
+        .get_ref()
+        .set_read_timeout(None)
+        .map_err(|e| e.to_string())?;
+    writer
+        .get_ref()
+        .set_write_timeout(Some(CONTROL_WRITE_TIMEOUT))
+        .map_err(|e| e.to_string())?;
     Ok(Granted {
         reader,
         writer,

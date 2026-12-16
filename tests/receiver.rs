@@ -1856,3 +1856,53 @@ fn after_the_kill_switch_nothing_more_gets_in() {
     );
     assert_eq!(laptop.asked.load(Ordering::SeqCst), 1, "asked again");
 }
+
+/// Found by hand 2026-12-16 (a laptop's `receive` suspended with Ctrl+Z while controlled): a
+/// laptop that stops reading must make the PC's sends fail, not block for ever, or `control`
+/// freezes for every laptop. The laptop here stalls inside a clipboard read.
+#[test]
+fn a_laptop_that_stops_reading_makes_the_pcs_send_fail_not_hang() {
+    let (laptop, pc) = clipboard_setup(
+        with(&[Capability::Input, Capability::ClipboardOut]),
+        "from the laptop",
+        false,
+    );
+    let (release, stalled) = std::sync::mpsc::channel::<()>();
+    let stalled = Mutex::new(stalled);
+    laptop.clipboard.during_read(move || {
+        let _ = stalled.lock().unwrap().recv();
+    });
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send(&mut granted, Message::Control(Control::ClipboardRequest));
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let motion = Message::Input(MOVE).encode().unwrap();
+        let failed = (0..50_000_000).any(|_| granted.writer.send(&motion).is_err());
+        let _ = done.send(failed);
+    });
+    let outcome = result.recv_timeout(Duration::from_secs(30));
+    drop(release);
+    assert_eq!(
+        outcome,
+        Ok(true),
+        "the PC's send hung behind a laptop that stopped reading"
+    );
+}
+
+/// Found 2026-12-16: on Windows each handle of a socket keeps its own timeouts (a `try_clone`
+/// of a clone has none), and the PC set its write timeout on a handle the channel didn't use, so
+/// it had none (above). Checks the handles the two halves really use.
+#[test]
+fn the_pcs_control_connection_reads_without_a_limit_and_writes_with_one() {
+    let (laptop, pc) = clipboard_setup(with(&[Capability::Input]), "", false);
+    let granted = connect(&laptop, &pc).unwrap();
+    assert_eq!(
+        granted.reader.get_ref().read_timeout().unwrap(),
+        None,
+        "the reader waits for the laptop with no limit"
+    );
+    assert_eq!(
+        granted.writer.get_ref().write_timeout().unwrap(),
+        Some(controller::CONTROL_WRITE_TIMEOUT)
+    );
+}

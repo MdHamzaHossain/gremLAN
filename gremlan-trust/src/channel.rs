@@ -128,6 +128,13 @@ impl<S: Read + Write> Channel<S> {
         &self.peer
     }
 
+    /// The stream itself, to set its timeouts. On Windows each handle of a socket (each
+    /// `try_clone`) keeps its own timeouts, so set them here, on the handle the channel uses,
+    /// before `split` (whose halves copy them).
+    pub fn get_ref(&self) -> &S {
+        &self.stream
+    }
+
     /// Six digits both sides compute from this handshake. Shown on both screens when pairing: a
     /// device in the middle would have a different handshake on each side, so the codes differ.
     pub fn pairing_code(&self) -> String {
@@ -205,6 +212,11 @@ impl<R: Read> ChannelReader<R> {
         &self.peer
     }
 
+    /// The stream itself (see `Channel::get_ref`).
+    pub fn get_ref(&self) -> &R {
+        &self.stream
+    }
+
     pub fn receive(&mut self) -> Result<Vec<u8>, ChannelError> {
         self.receiving.receive(&mut self.stream)
     }
@@ -220,6 +232,11 @@ pub struct ChannelWriter<W> {
 impl<W: Write> ChannelWriter<W> {
     pub fn peer(&self) -> &PublicKey {
         &self.peer
+    }
+
+    /// The stream itself (see `Channel::get_ref`).
+    pub fn get_ref(&self) -> &W {
+        &self.stream
     }
 
     pub fn send(&mut self, payload: &[u8]) -> Result<(), ChannelError> {
