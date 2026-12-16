@@ -9,7 +9,9 @@ Acer = Ubuntu, GNOME on Wayland (192.168.1.14). Desktop details came from Hamza;
 results up to that date and won't be run again.
 **Kali = the same Acer laptop, now Kali Linux with GNOME (192.168.1.14).** It joined on 2026-12-16
 (D-56). Checked by command 2026-12-16: GNOME session on Wayland, kernel 7.1.5. `/dev/uinput`
-is still root-only (uaccess rule not installed yet), so input cells wait for that.
+was root-only until Hamza's uaccess rule and a reboot (then `user:rot:rw`). Shared-folder
+rows on Kali are covered only by the automated suite (352/352, real files on Kali's disk); Hamza
+chose not to repeat them by hand, as the code is the same as on the T490s.
 
 | Feature | PC -> T490s | PC -> Acer (Ubuntu, until 2026-12-15) | PC -> Kali | Notes |
 |---|---|---|---|---|
