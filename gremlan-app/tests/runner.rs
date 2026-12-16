@@ -72,14 +72,14 @@ fn a_child_that_ends_by_itself_is_noticed() {
     assert!(output.exit.unwrap().starts_with("ended"));
 }
 
-/// Deny: the page can start control or receive and nothing else, and can't smuggle a second
+/// Deny: the page can start control and nothing else (D-86), and can't smuggle a second
 /// line into one send.
 #[test]
-fn only_control_and_receive_can_be_started_and_a_send_is_one_line() {
+fn only_control_can_be_started_and_a_send_is_one_line() {
     let runner = Runner::default();
     assert_eq!(subcommand("control"), Ok("control"));
-    assert_eq!(subcommand("receive"), Ok("receive"));
     for other in [
+        "receive",
         "pair",
         "settings",
         "cmd",
@@ -89,10 +89,7 @@ fn only_control_and_receive_can_be_started_and_a_send_is_one_line() {
         "",
     ] {
         let error = subcommand(other).unwrap_err();
-        assert!(
-            error.contains("can start control or receive"),
-            "{other}: {error}"
-        );
+        assert!(error.contains("can start control, not"), "{other}: {error}");
         assert!(runner.start_gremlan(other).is_err());
     }
     assert!(!runner.poll(0).running, "nothing was started");
