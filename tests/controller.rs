@@ -228,3 +228,16 @@ fn the_pc_pauses_crossing_while_extending_and_briefly_after_a_lock() {
     assert!(pause.paused(now + LOCKED_PAUSE / 2));
     assert!(!pause.paused(now + LOCKED_PAUSE));
 }
+
+/// Puku PC-09 (2026-12-16): an extension means the laptop takes input again, so a pause left
+/// over from a locked bounce just before ends with it.
+#[test]
+fn an_extension_also_ends_a_locked_pause() {
+    use gremlan::controller::CrossingPause;
+    let now = std::time::Instant::now();
+    let mut pause = CrossingPause::default();
+    pause.locked(now);
+    pause.extending();
+    pause.extended();
+    assert!(!pause.paused(now));
+}

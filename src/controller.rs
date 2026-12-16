@@ -140,8 +140,10 @@ impl CrossingPause {
         self.extending = true;
     }
 
+    /// The laptop takes input again: this also ends a pause left over from a locked bounce.
     pub fn extended(&mut self) {
         self.extending = false;
+        self.locked_until = None;
     }
 
     pub fn paused(&self, now: Instant) -> bool {

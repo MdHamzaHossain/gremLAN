@@ -58,6 +58,8 @@ impl Injector for Recorder {
 #[derive(Debug, Clone, Copy)]
 enum Extend {
     Yes(Duration),
+    /// yes, but only after this long
+    LateYes(Duration),
     No,
     /// never answers: waits until the question is no longer wanted
     Wait,
@@ -97,6 +99,10 @@ impl GrantPrompt for Answer {
         let answer = *self.2.answer.lock().unwrap();
         match answer {
             Extend::Yes(duration) => Some(duration),
+            Extend::LateYes(after) => {
+                std::thread::sleep(after);
+                Some(HOUR)
+            }
             Extend::No => None,
             Extend::Wait => {
                 while still_wanted() {
@@ -1374,4 +1380,32 @@ fn extend_codes_are_two_digits_and_vary() {
         "{codes:?}"
     );
     assert!(codes.len() > 20, "too few different codes: {codes:?}");
+}
+
+/// Copilot D57-3 (2026-12-16): an answer that arrives after the window, before the tick thread
+/// has closed it, must not extend. (These test laptops run no tick thread at all.)
+#[test]
+fn an_answer_after_the_window_does_not_extend() {
+    let laptop_key = DeviceKey::generate().unwrap();
+    let pc = pc_pinning(&laptop_key);
+    let mut store = TrustStore::new();
+    store.pair(pc.key.public(), "PC", input_only()).unwrap();
+    let laptop = start_laptop_full(
+        laptop_key,
+        store,
+        Some(Duration::from_millis(200)),
+        Vec::new(),
+        FakeClipboard::default(),
+        false,
+        Duration::from_millis(100),
+    );
+    laptop
+        .extend
+        .will(Extend::LateYes(Duration::from_millis(300)));
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    std::thread::sleep(Duration::from_millis(300));
+    send_input(&mut granted, KEY_A); // notices the expiry: asks
+    assert_eq!(next_control(&mut granted), Control::Extending);
+    assert_eq!(next_control(&mut granted), Control::Ended);
 }

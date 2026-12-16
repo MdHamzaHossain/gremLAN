@@ -495,7 +495,14 @@ impl Receiver {
     /// The extend question, asked without holding the state lock.
     fn ask_extend(&self, peer: PublicKey, session: SessionId, ask: u64) {
         let current = |state: &State| state.extending.is_some_and(|waiting| waiting.ask == ask);
-        let still_wanted = || current(&self.lock_state());
+        // The window is over at its deadline, not only once the tick thread has noticed
+        // (Copilot D57-3).
+        let in_time = |state: &State| {
+            state
+                .extending
+                .is_some_and(|waiting| waiting.ask == ask && Instant::now() < waiting.until)
+        };
+        let still_wanted = || in_time(&self.lock_state());
         let answer = self.prompt.ask_extend(&self.name_of(&peer), &still_wanted);
         let mut state = self.lock_state();
         // Over meanwhile (window passed, disconnected, another device granted): whoever ended
@@ -503,7 +510,13 @@ impl Receiver {
         if !current(&state) {
             return;
         }
+        let late = !in_time(&state);
         state.extending = None;
+        if late {
+            // answered after the window: the same as no answer, not a "no"
+            queue(&state, session, Control::Ended);
+            return;
+        }
         let before = state.gate.grant_holder();
         let reply = match answer {
             Some(duration) => self.give_grant(&mut state, peer, session, duration, Instant::now()),
