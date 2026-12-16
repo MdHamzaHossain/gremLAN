@@ -1785,3 +1785,74 @@ fn the_stop_rule() {
         "a folder connection still open"
     );
 }
+
+/// Whether the laptop closes this connection within a few seconds (anything it sends first,
+/// such as `Ended`, is read and dropped). The PC keeps sending keep-alives meanwhile, so the
+/// laptop's own end of silent connections can't be what closes it.
+fn closes(granted: Granted) -> bool {
+    let Granted {
+        mut reader,
+        mut writer,
+        ..
+    } = granted;
+    let (done, closed) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        while reader.receive().is_ok() {}
+        let _ = done.send(());
+    });
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        if closed.recv_timeout(Duration::from_millis(100)).is_ok() {
+            return true;
+        }
+        let keep_alive = Message::Control(Control::KeepAlive).encode().unwrap();
+        let _ = writer.send(&keep_alive);
+    }
+    false
+}
+
+/// D-73: the laptop's own kill switch. Held keys are released, nobody is shown in control, the
+/// PC's connection closes, and `receive` stops at once, even with a device connected (which
+/// `receive-timeout` and `--once` never do).
+#[test]
+fn the_kill_switch_disconnects_everyone_and_stops_receive() {
+    let (laptop, pc, _) = laptop_stopping(Stop {
+        idle: Duration::ZERO,
+        once: false,
+    });
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, KEY_A);
+    wait_until("key", || laptop.recorder.injected() == [KEY_A]);
+    laptop.receiver.kill();
+    wait_until("stopped", || stopped(&laptop) == Some(Stopped::Killed));
+    assert!(laptop.recorder.releases() >= 1, "held keys not released");
+    assert_eq!(laptop.shown.last(), Some(None), "still shown as controlled");
+    assert!(closes(granted), "the PC is still connected");
+    settle();
+    assert!(connect(&laptop, &pc).is_err(), "still listening");
+}
+
+/// D-73, deny: after the kill switch nothing more gets in, even while the listener still runs
+/// (a front end serving without `serve_until`): input on the old connection isn't injected, and
+/// a paired PC can't connect again or get the user asked.
+#[test]
+fn after_the_kill_switch_nothing_more_gets_in() {
+    let (laptop, pc) = setup(input_only(), Some(HOUR));
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    laptop.receiver.kill();
+    let _ = granted
+        .writer
+        .send(&Message::Input(KEY_A).encode().unwrap());
+    settle();
+    assert!(
+        laptop.recorder.injected().is_empty(),
+        "injected after the kill switch"
+    );
+    assert!(
+        connect(&laptop, &pc).is_err(),
+        "connected after the kill switch"
+    );
+    assert_eq!(laptop.asked.load(Ordering::SeqCst), 1, "asked again");
+}

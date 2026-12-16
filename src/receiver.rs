@@ -180,6 +180,8 @@ pub struct Receiver {
     quiet_since: Mutex<Instant>,
     /// a session has ended since start (for `Stop::once`)
     session_ended: AtomicBool,
+    /// this machine's kill switch was pressed (D-73): nothing more is let in
+    killed: AtomicBool,
 }
 
 /// A folder another machine offered: ask it things with `Receiver::ask_folder`.
@@ -286,6 +288,7 @@ impl Receiver {
             open: AtomicUsize::new(0),
             quiet_since: Mutex::new(Instant::now()),
             session_ended: AtomicBool::new(false),
+            killed: AtomicBool::new(false),
         }
     }
 
@@ -460,6 +463,10 @@ impl Receiver {
     ) -> std::io::Result<Stopped> {
         listener.set_nonblocking(true)?;
         loop {
+            // The kill switch stops at once, even with devices connected (D-73).
+            if self.is_killed() {
+                return Ok(Stopped::Killed);
+            }
             match listener.accept() {
                 Ok((stream, address)) => {
                     // Accepted sockets may inherit non-blocking mode (Windows does).
@@ -485,6 +492,37 @@ impl Receiver {
                 Err(error) => return Err(error),
             }
         }
+    }
+
+    /// This machine's kill switch (D-73): input stops and every key is released, every
+    /// connection closes (sessions and folder connections), and `serve_until` returns
+    /// `Stopped::Killed`. Pressing it again does nothing more.
+    pub fn kill(&self) {
+        let mut state = self.lock_state();
+        self.killed.store(true, Ordering::SeqCst);
+        let before = state.gate.grant_holder();
+        let sessions: Vec<SessionId> = state.sockets.keys().copied().collect();
+        for session in sessions {
+            state.gate.session_ended(session);
+        }
+        state.extending = None;
+        release_all(&mut state);
+        self.after_change(&mut state, before);
+        for socket in state.sockets.values() {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+        drop(state);
+        for offer in lock_any(&self.offered).drain(..) {
+            let _ = offer.socket.shutdown(Shutdown::Both);
+        }
+        if let Some(socket) = lock_any(&self.in_use).as_ref() {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
+
+    /// Whether this machine's kill switch was pressed.
+    pub fn is_killed(&self) -> bool {
+        self.killed.load(Ordering::SeqCst)
     }
 
     /// Run the tick thread's loop forever.
@@ -655,6 +693,9 @@ impl Receiver {
         // Only a paired device's connection counts as someone connected (D-62): a stranger's
         // handshakes can't keep `receive` running.
         let mut open = Open::new(self);
+        if self.is_killed() {
+            return Err("this machine's kill switch was pressed".into());
+        }
         stream
             .set_read_timeout(Some(self.receive_timeout))
             .and_then(|()| stream.set_write_timeout(Some(WRITE_TIMEOUT)))
@@ -916,6 +957,10 @@ impl Receiver {
     /// Returns true if this was a `Leave` that was let through (the controller crossed back).
     fn on_input(self: &Arc<Self>, peer: PublicKey, session: SessionId, event: Event) -> bool {
         let mut state = self.lock_state();
+        // Read under the lock `kill` takes: once it has released the keys, nothing is injected.
+        if self.is_killed() {
+            return false;
+        }
         let now = Instant::now();
         // The user is answering about another device (D-61): nothing gets through that could
         // type the answer. Giving up control (`Leave`, `ReleaseAll`) still does.
@@ -982,6 +1027,9 @@ impl Receiver {
     }
 
     fn on_request(&self, peer: PublicKey, session: SessionId) -> Result<(), String> {
+        if self.is_killed() {
+            return Err("this machine's kill switch was pressed".into());
+        }
         if let Some(reply) = self.already_asked(peer, session) {
             queue(&self.lock_state(), session, reply);
             return Ok(());
@@ -1112,6 +1160,8 @@ pub enum Stopped {
     Idle,
     /// the first session ended (`Stop::once`)
     Once,
+    /// this machine's kill switch was pressed (D-73)
+    Killed,
 }
 
 /// Whether to stop, given how many paired devices are connected (`open`), since when nobody

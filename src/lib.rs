@@ -9,3 +9,5 @@ pub mod folder_commands;
 pub mod pairing;
 pub mod receiver;
 pub mod settings;
+#[cfg(target_os = "linux")]
+pub mod shortcut;

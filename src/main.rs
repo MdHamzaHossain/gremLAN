@@ -559,6 +559,13 @@ fn receive(args: &[String]) -> Result<(), String> {
         let work = folder_commands::FolderWork::default();
         for typed in std::io::stdin().lines().map_while(Result::ok) {
             let line = typed.trim().to_lowercase();
+            // The kill switch (D-73) works even while a question is up: that question is
+            // dropped (no answer is no) along with everything else.
+            if line == "kill" {
+                receiver.kill();
+                println!("Kill switch: everyone disconnected.");
+                continue;
+            }
             let waiting = terminal
                 .answer
                 .lock()
@@ -598,7 +605,8 @@ fn receive(args: &[String]) -> Result<(), String> {
                         .for_each(|line| println!("{line}")),
                     "" => {}
                     other => println!(
-                        "unknown command `{other}`: `send` sends this clipboard; {}",
+                        "unknown command `{other}`: `send` sends this clipboard; `kill` \
+                         disconnects everyone and stops receiving; {}",
                         folder_commands::HELP
                     ),
                 },
@@ -776,6 +784,21 @@ fn receive(args: &[String]) -> Result<(), String> {
         let receiver = Arc::clone(&receiver);
         move || read_terminal(&terminal, &receiver, downloads)
     });
+    // The kill switch's hotkey (D-73): the desktop may ask once to allow it.
+    gremlan::shortcut::watch_kill_switch(
+        settings::portal_trigger(&saved.kill_switch),
+        |bound| match bound {
+            Ok(keys) => println!("Kill switch hotkey: {keys}."),
+            Err(why) => println!("No kill switch hotkey ({why}); type `kill` instead."),
+        },
+        {
+            let receiver = Arc::clone(&receiver);
+            move || {
+                receiver.kill();
+                println!("Kill switch pressed: everyone disconnected.");
+            }
+        },
+    );
     let stop = Stop {
         idle: saved.receive_timeout,
         once: options.once,
@@ -788,8 +811,8 @@ fn receive(args: &[String]) -> Result<(), String> {
         (false, _) => format!("after {minutes} minutes with nobody connected"),
     };
     println!(
-        "Receiving on port {} (screen {}x{}, crossing back: {}). Stops {stops}; Ctrl+C stops \
-         at once and releases everything.",
+        "Receiving on port {} (screen {}x{}, crossing back: {}). Stops {stops}. Kill switch: \
+         type `kill`, or the hotkey once the desktop allows it.",
         options.port,
         screen.0,
         screen.1,
@@ -807,6 +830,9 @@ fn receive(args: &[String]) -> Result<(), String> {
             if minutes == 1 { "" } else { "s" }
         ),
         Stopped::Once => println!("The session ended; receive stopped (--once)."),
+        Stopped::Killed => println!(
+            "Kill switch: every connection closed and every key released; receive stopped."
+        ),
     }
     Ok(())
 }

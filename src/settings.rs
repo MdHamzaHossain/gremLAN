@@ -428,6 +428,45 @@ pub fn key_names(keys: &[u16]) -> String {
         .join("+")
 }
 
+/// The keys as a desktop shortcut trigger for the global shortcuts portal, such as
+/// `CTRL+ALT+SHIFT+k` (the XDG shortcuts format: modifiers, then one key by its keysym name).
+/// `None` if the keys aren't modifiers plus exactly one key this knows the keysym of; the
+/// desktop then lets the user choose (D-73).
+pub fn portal_trigger(keys: &[u16]) -> Option<String> {
+    const MODIFIERS: [(&str, [u16; 2]); 4] = [
+        ("CTRL", [29, 97]),
+        ("ALT", [56, 100]),
+        ("SHIFT", [42, 54]),
+        ("LOGO", [125, 126]),
+    ];
+    let is_modifier = |key: &u16| MODIFIERS.iter().any(|(_, codes)| codes.contains(key));
+    let mut others = keys.iter().filter(|key| !is_modifier(key));
+    let (Some(&key), None) = (others.next(), others.next()) else {
+        return None;
+    };
+    let name = key_name(key);
+    let keysym = match name.as_str() {
+        one if one.len() == 1 && one.chars().all(|c| c.is_ascii_alphanumeric()) => one.to_owned(),
+        function if function.starts_with('f') && function[1..].parse::<u8>().is_ok() => {
+            function.to_ascii_uppercase()
+        }
+        "space" => "space".to_owned(),
+        "enter" => "Return".to_owned(),
+        "esc" => "Escape".to_owned(),
+        "tab" => "Tab".to_owned(),
+        "backspace" => "BackSpace".to_owned(),
+        "delete" => "Delete".to_owned(),
+        _ => return None,
+    };
+    let mut parts: Vec<String> = MODIFIERS
+        .iter()
+        .filter(|(_, codes)| keys.iter().any(|key| codes.contains(key)))
+        .map(|(name, _)| (*name).to_owned())
+        .collect();
+    parts.push(keysym);
+    Some(parts.join("+"))
+}
+
 pub fn key_name(key: u16) -> String {
     match NAMES.iter().find(|(_, code)| *code == key) {
         Some((name, _)) => (*name).into(),

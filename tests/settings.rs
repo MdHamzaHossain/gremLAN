@@ -323,3 +323,32 @@ fn the_receive_timeout_defaults_to_30_minutes_and_zero_is_never() {
         );
     }
 }
+
+/// D-73: the kill switch's keys as the desktop portal's trigger text; anything it can't name
+/// gets no preferred trigger (the desktop asks the user instead), never a wrong one.
+#[test]
+fn the_kill_switch_keys_become_a_portal_trigger() {
+    use gremlan::settings::{parse_keys, portal_trigger, DEFAULT_KILL_SWITCH};
+
+    assert_eq!(
+        portal_trigger(&DEFAULT_KILL_SWITCH).as_deref(),
+        Some("CTRL+ALT+SHIFT+k")
+    );
+    let trigger = |text: &str| portal_trigger(&parse_keys(text).unwrap());
+    assert_eq!(trigger("rightctrl+f12").as_deref(), Some("CTRL+F12"));
+    assert_eq!(
+        trigger("leftmeta+leftshift+esc").as_deref(),
+        Some("SHIFT+LOGO+Escape")
+    );
+    assert_eq!(
+        trigger("leftctrl+leftalt+space").as_deref(),
+        Some("CTRL+ALT+space")
+    );
+    assert_eq!(
+        trigger("leftctrl+leftalt"),
+        None,
+        "no key besides modifiers"
+    );
+    assert_eq!(trigger("leftctrl+a+b"), None, "two keys");
+    assert_eq!(trigger("leftctrl+semicolon"), None, "a key this can't name");
+}
