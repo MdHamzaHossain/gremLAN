@@ -8,6 +8,7 @@
 //! edge = leftctrl                      # cross only while left Ctrl is held
 //! hotkey = leftctrl+leftalt+leftshift+g
 //! killswitch = leftctrl+leftalt+leftshift+k
+//! home = leftctrl+leftalt+leftshift+h      # back to this machine in one press
 //! clipboard = manual                   # or auto: share on crossing
 //! clipboard-shortcut = leftctrl+leftalt+leftshift+c
 //! clipboard-ignore = keepass.exe, keepassxc.exe
@@ -35,6 +36,10 @@ pub const DEFAULT_HOTKEY: [u16; 4] = [29, 56, 42, 34];
 /// Left Ctrl + left Alt + left Shift + K (K for kill): ends control and closes the connection
 /// (D-34). Same hand shape as the hotkey, one key over.
 pub const DEFAULT_KILL_SWITCH: [u16; 4] = [29, 56, 42, 37];
+
+/// Left Ctrl + left Alt + left Shift + H (H for home): input back to the PC in one press, from
+/// any laptop, while the hotkey cycles through them (D-79).
+pub const DEFAULT_HOME: [u16; 4] = [29, 56, 42, 35];
 
 /// Left Ctrl + left Alt + left Shift + C: shares the clipboard of the machine the pointer is on
 /// (D-36).
@@ -76,6 +81,8 @@ pub struct Settings {
     pub hotkey: Vec<u16>,
     /// keys that end control and close the connection (used by the controlling machine)
     pub kill_switch: Vec<u16>,
+    /// keys that bring input back to this machine in one press (used by the controlling machine)
+    pub home: Vec<u16>,
     /// share the clipboard on every crossing, not only when asked
     pub clipboard_auto: bool,
     /// keys that share the clipboard of the machine the pointer is on
@@ -99,6 +106,7 @@ impl Default for Settings {
             edge: Vec::new(),
             hotkey: DEFAULT_HOTKEY.to_vec(),
             kill_switch: DEFAULT_KILL_SWITCH.to_vec(),
+            home: DEFAULT_HOME.to_vec(),
             clipboard_auto: false,
             clipboard_shortcut: DEFAULT_CLIPBOARD_SHORTCUT.to_vec(),
             clipboard_ignore: DEFAULT_CLIPBOARD_IGNORE.map(String::from).to_vec(),
@@ -137,6 +145,7 @@ impl Settings {
                 "edge" => settings.edge = parse_edge(value).map_err(at)?,
                 "hotkey" => settings.hotkey = parse_keys(value).map_err(at)?,
                 "killswitch" => settings.kill_switch = parse_keys(value).map_err(at)?,
+                "home" => settings.home = parse_keys(value).map_err(at)?,
                 "clipboard" => settings.clipboard_auto = parse_clipboard_mode(value).map_err(at)?,
                 "clipboard-shortcut" => {
                     settings.clipboard_shortcut = parse_keys(value).map_err(at)?
@@ -162,6 +171,7 @@ impl Settings {
         check_shortcuts(&[
             ("hotkey", &self.hotkey),
             ("kill switch", &self.kill_switch),
+            ("home key", &self.home),
             ("clipboard shortcut", &self.clipboard_shortcut),
         ])
     }
@@ -180,6 +190,9 @@ impl Settings {
              \n\
              # Ends control at once and closes the connection, when this machine controls another.\n\
              killswitch = {}\n\
+             \n\
+             # Brings input back to this machine in one press, when it controls others.\n\
+             home = {}\n\
              \n\
              # manual: share the clipboard with the shortcut or `send`; auto: also on every crossing.\n\
              clipboard = {}\n\
@@ -205,6 +218,7 @@ impl Settings {
             edge_text(&self.edge),
             key_names(&self.hotkey),
             key_names(&self.kill_switch),
+            key_names(&self.home),
             if self.clipboard_auto { "auto" } else { "manual" },
             key_names(&self.clipboard_shortcut),
             self.clipboard_ignore.join(", "),

@@ -29,6 +29,7 @@ Usage:
                                                    connected
   gremlan settings killswitch <keys>|record        the kill switch: input back here, connection
                                                    closed, gremlan control exits
+  gremlan settings home <keys>|record              back to this machine in one press (D-79)
   gremlan settings clipboard manual|auto           auto also shares the clipboard on crossing
   gremlan settings clipboard-shortcut <keys>|record
                                                    shares the clipboard of the machine the
@@ -331,7 +332,7 @@ fn settings_command(args: &[String]) -> Result<(), String> {
             if rest.len() <= 1
                 && matches!(
                     name.as_str(),
-                    "edge" | "hotkey" | "killswitch" | "clipboard-shortcut"
+                    "edge" | "hotkey" | "killswitch" | "home" | "clipboard-shortcut"
                 ) =>
         {
             let value = rest.first().map(String::as_str);
@@ -344,6 +345,7 @@ fn settings_command(args: &[String]) -> Result<(), String> {
                 "edge" => current.edge = keys,
                 "hotkey" => current.hotkey = keys,
                 "killswitch" => current.kill_switch = keys,
+                "home" => current.home = keys,
                 _ => current.clipboard_shortcut = keys,
             }
             current.check_shortcuts()?;
@@ -364,6 +366,10 @@ fn settings_command(args: &[String]) -> Result<(), String> {
     println!(
         "  killswitch = {}  (ends control and disconnects; used when this machine controls)",
         settings::key_names(&current.kill_switch)
+    );
+    println!(
+        "  home   = {}  (back to this machine in one press; used when this machine controls)",
+        settings::key_names(&current.home)
     );
     println!(
         "  clipboard = {}  (auto also shares it on every crossing)",

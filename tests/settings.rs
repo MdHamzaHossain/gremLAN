@@ -352,3 +352,26 @@ fn the_kill_switch_keys_become_a_portal_trigger() {
     assert_eq!(trigger("leftctrl+a+b"), None, "two keys");
     assert_eq!(trigger("leftctrl+semicolon"), None, "a key this can't name");
 }
+
+/// D-79: the home key defaults to Ctrl+Alt+Shift+H, reads back, and (deny) may not clash with the
+/// other shortcuts, since one press must do one thing.
+#[test]
+fn the_home_key_defaults_to_h_and_may_not_clash() {
+    use gremlan::settings::DEFAULT_HOME;
+
+    assert_eq!(Settings::from_text("").unwrap().home, DEFAULT_HOME);
+    let changed = Settings::from_text("home = leftctrl+f9").unwrap();
+    assert_eq!(changed.home, settings::parse_keys("leftctrl+f9").unwrap());
+    assert_eq!(
+        Settings::from_text(&changed.to_text()).unwrap().home,
+        changed.home
+    );
+    for clash in [
+        "home = leftctrl+leftalt+leftshift+g",
+        "home = leftctrl+leftalt+leftshift+k",
+        "home = leftctrl+leftalt+leftshift",
+    ] {
+        let error = Settings::from_text(clash).unwrap_err();
+        assert!(error.contains("must differ"), "{clash}: {error}");
+    }
+}

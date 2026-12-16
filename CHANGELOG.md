@@ -11,6 +11,9 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
 - The laptop has its own kill switch: type `kill` in `receive`, or press the kill switch hotkey
   (Ctrl+Alt+Shift+K by default, through the desktop's global shortcuts portal). Every
   connection closes, every key is released, and `receive` stops.
+- A home key setting, `gremlan settings home` (Ctrl+Alt+Shift+H by default), for bringing input
+  back to the PC in one press once several laptops are controlled. Saved and checked against the
+  other shortcuts now; used by `control` when multi-device lands.
 
 ## 0.1.0 · 2026-12-16
 
