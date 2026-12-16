@@ -179,7 +179,7 @@ Diagrams: [overview](docs/diagrams/overview.md), [pairing](docs/diagrams/pairing
 Rust; `snow` (Noise protocol), `windows-sys` (Windows API), `libc` (Linux), `zbus` (D-Bus).
 Full list with licences in [`THIRD_PARTY_LICENSES/`](THIRD_PARTY_LICENSES/README.md).
 
-**AI tools used:** Claude Code (Claude Opus and Sonnet) wrote the code with Hamza directing and
+**AI tools used:** Claude Code (Claude Opus and Sonnet) wrote the code with the author directing and
 reviewing; Puku and GitHub Copilot reviewed the design and code for security issues (findings
 that came with a failing case were fixed, such as the controlling PC being able to renew its
 own control); Copilot also gave a second opinion on the threat model; Kiro audited licences,
@@ -187,7 +187,7 @@ credits and these claims.
 
 ## Author
 
-Hamza. A personal project, inspired mainly by
+[MdHamzaHossain](https://github.com/MdHamzaHossain). A personal project, inspired mainly by
 [Mouse Without Borders](https://learn.microsoft.com/en-us/windows/powertoys/mouse-without-borders)
 (Microsoft PowerToys), the tool that made one mouse across machines feel normal, and by
 [Lan Mouse](https://github.com/feschber/lan-mouse).
