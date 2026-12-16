@@ -189,7 +189,7 @@ files created `0644`.
   (`a_locked_pc_brings_input_back_and_stays_here_until_unlocked`,
   `unlocking_does_not_lift_the_laptops_pause_nor_the_other_way`,
   `this_unlocked_session_reads_as_unlocked`). **Limit:** up to 200 ms of mouse after Win+L can
-  still cross. Re-test by hand pending. UAC not yet tested.
+  still cross. Re-tested by hand 2026-12-16: nothing captured while locked. UAC not yet tested.
 - **Malware on either machine** with the user's rights can read the key file and act as that
   device. gremLAN can't defend against its own user account being compromised.
 - **Denial of service** on the LAN (connection floods). Bounded by timeouts and one session per
