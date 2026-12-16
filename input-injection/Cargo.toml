@@ -7,6 +7,11 @@ license = "GPL-3.0-or-later"
 
 [dependencies]
 gremlan-proto = { path = "../gremlan-proto" }
+# the key table (evdev to a Windows key) lives beside the Windows-to-evdev one
+input-capture = { path = "../input-capture" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2.191"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_HiDpi"] }

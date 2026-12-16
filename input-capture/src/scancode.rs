@@ -108,3 +108,52 @@ fn extended_to_evdev(scan: u16) -> Option<u16> {
         _ => None,
     }
 }
+
+// ---------------- the other way: evdev to a Windows key, for injecting on Windows
+
+/// A key as `SendInput` needs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowsKey {
+    /// the physical key by scan code, so the receiver's own layout decides the letter
+    Scan { scan: u16, extended: bool },
+    /// a key with no usable scan code (Pause), by virtual-key code
+    Virtual(u16),
+}
+
+/// evdev codes that are never turned into a Windows key, even though the capture side can read
+/// them: power, sleep and wake (the same rule as `input-injection`'s `SYSTEM_KEYS`, D-19).
+const NEVER_SENT: [u16; 3] = [116, 142, 143];
+
+/// Convert an evdev key code to the Windows key that presses it, or `None` if there is none or
+/// it must never be sent. Built from `windows_to_evdev` itself, so the two directions cannot
+/// drift apart: whatever the capture side turns into a code, the injection side turns back.
+pub fn evdev_to_windows(code: u16) -> Option<WindowsKey> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+
+    static TABLE: OnceLock<HashMap<u16, WindowsKey>> = OnceLock::new();
+    if NEVER_SENT.contains(&code) {
+        return None;
+    }
+    if code == KEY_PAUSE {
+        return Some(WindowsKey::Virtual(VK_PAUSE));
+    }
+    TABLE
+        .get_or_init(|| {
+            let mut table = HashMap::new();
+            // Plain codes first, so a code two keys produce (Print Screen and Alt+SysRq both
+            // give KEY_SYSRQ) uses the plain one.
+            for extended in [false, true] {
+                for scan in 0..=0xffu16 {
+                    if let Some(code) = windows_to_evdev(scan, extended, 0) {
+                        table
+                            .entry(code)
+                            .or_insert(WindowsKey::Scan { scan, extended });
+                    }
+                }
+            }
+            table
+        })
+        .get(&code)
+        .copied()
+}

@@ -82,3 +82,119 @@ fn every_code_we_produce_is_accepted_by_the_protocol() {
         }
     }
 }
+
+// ---------------- the other way (evdev to a Windows key, for injecting on Windows)
+
+use input_capture::scancode::{evdev_to_windows, WindowsKey};
+
+/// Every key the capture side can read turns back into a key that gives the same code, so a key
+/// pressed on one PC is the same key on another.
+#[test]
+fn every_captured_key_round_trips_except_the_ones_never_sent() {
+    let mut round_tripped = 0;
+    for extended in [false, true] {
+        for scan in 0..=0xffu16 {
+            let Some(code) = windows_to_evdev(scan, extended, VK_NONE) else {
+                continue;
+            };
+            if [116, 142, 143].contains(&code) {
+                assert_eq!(
+                    evdev_to_windows(code),
+                    None,
+                    "code {code} must never be sent"
+                );
+                continue;
+            }
+            match evdev_to_windows(code) {
+                Some(WindowsKey::Scan { scan, extended }) => {
+                    assert_eq!(windows_to_evdev(scan, extended, VK_NONE), Some(code));
+                    round_tripped += 1;
+                }
+                other => panic!("code {code} from scan {scan:#x}: {other:?}"),
+            }
+        }
+    }
+    assert!(
+        round_tripped > 100,
+        "only {round_tripped} keys round-tripped"
+    );
+}
+
+#[test]
+fn letters_arrows_and_the_right_hand_modifiers_map_to_their_physical_keys() {
+    let key = |code| evdev_to_windows(code).unwrap();
+    assert_eq!(
+        key(30),
+        WindowsKey::Scan {
+            scan: 0x1e,
+            extended: false
+        }
+    ); // A
+    assert_eq!(
+        key(1),
+        WindowsKey::Scan {
+            scan: 0x01,
+            extended: false
+        }
+    ); // Esc
+    assert_eq!(
+        key(103),
+        WindowsKey::Scan {
+            scan: 0x48,
+            extended: true
+        }
+    ); // Up
+    assert_eq!(
+        key(97),
+        WindowsKey::Scan {
+            scan: 0x1d,
+            extended: true
+        }
+    ); // right Ctrl
+    assert_eq!(
+        key(100),
+        WindowsKey::Scan {
+            scan: 0x38,
+            extended: true
+        }
+    ); // AltGr
+    assert_eq!(
+        key(125),
+        WindowsKey::Scan {
+            scan: 0x5b,
+            extended: true
+        }
+    ); // left Windows
+    assert_eq!(
+        key(96),
+        WindowsKey::Scan {
+            scan: 0x1c,
+            extended: true
+        }
+    ); // keypad Enter
+}
+
+/// Print Screen and Alt+SysRq both give KEY_SYSRQ; the plain Alt+SysRq scan code is used.
+#[test]
+fn a_code_two_keys_give_uses_the_plain_one() {
+    assert_eq!(
+        evdev_to_windows(99),
+        Some(WindowsKey::Scan {
+            scan: 0x54,
+            extended: false
+        })
+    );
+}
+
+#[test]
+fn pause_goes_by_virtual_key_because_it_has_no_scan_code() {
+    assert_eq!(evdev_to_windows(119), Some(WindowsKey::Virtual(0x13)));
+}
+
+/// Deny: power, sleep and wake never reach Windows, and unknown codes give nothing.
+#[test]
+fn power_sleep_wake_and_unknown_codes_are_refused() {
+    for code in [116, 142, 143, 0, 0x100, 0x2ff, u16::MAX] {
+        assert_eq!(evdev_to_windows(code), None, "code {code}");
+    }
+}
