@@ -101,6 +101,8 @@ pub struct Crossing {
     back_keys: BTreeSet<u16>,
     /// keys held right now, on either machine
     held: BTreeSet<u16>,
+    /// the remote machine won't take input for now (its grant ran out, D-58): don't cross
+    paused: bool,
 }
 
 impl Crossing {
@@ -121,6 +123,7 @@ impl Crossing {
             exit_keys: BTreeSet::new(),
             back_keys: BTreeSet::new(),
             held: BTreeSet::new(),
+            paused: false,
         })
     }
 
@@ -148,10 +151,18 @@ impl Crossing {
         self.focus
     }
 
+    /// Stop crossing to the remote machine (neither by edge nor hotkey) until unpaused: it would
+    /// only send input back at once, and the cursor would jump between the parking spot and the
+    /// edge for as long as the user pushes. Doesn't bring input back by itself (`on_disconnect`).
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
     /// The local cursor moved to (x, y). Crosses when it touches the exit edge (with the exit
     /// keys held, if there are any).
     pub fn on_local_position(&mut self, x: i32, y: i32) -> Option<Transition> {
         if self.focus != Focus::Local
+            || self.paused
             || !self.touches_exit_edge(x, y)
             || !self.exit_keys.is_subset(&self.held)
         {
@@ -190,16 +201,18 @@ impl Crossing {
         None
     }
 
-    /// The switch hotkey was pressed: go to the other side. To remote, the cursor enters at the
-    /// middle of the entry edge, since there is no local position to carry over.
-    pub fn on_hotkey(&mut self) -> Transition {
+    /// The switch hotkey was pressed: go to the other side (not to the remote one while paused).
+    /// To remote, the cursor enters at the middle of the entry edge, since there is no local
+    /// position to carry over.
+    pub fn on_hotkey(&mut self) -> Option<Transition> {
         match self.focus {
+            Focus::Local if self.paused => None,
             Focus::Local => {
                 let x = (self.local.left + self.local.right) / 2;
                 let y = (self.local.top + self.local.bottom) / 2;
-                self.enter_remote(x, y)
+                Some(self.enter_remote(x, y))
             }
-            Focus::Remote => self.leave_remote(),
+            Focus::Remote => Some(self.leave_remote()),
         }
     }
 

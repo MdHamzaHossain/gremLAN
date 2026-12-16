@@ -82,7 +82,9 @@ These are requirements for task 4, each with the finding that produced it.
    start (review 2026-12-16).
 3. **Input only after `Enter`.** The receiver refuses input from a granted device until it has
    sent `Enter` in this session, and sets "controlled by <device>" then; `Leave`, `ReleaseAll`,
-   expiry and disconnect clear it. The visible indicator reads this state (F3, F8).
+   expiry and disconnect clear it. The visible indicator reads this state (F3, F8). The
+   terminal line always shows it; desktop notifications can be turned off
+   (`notifications = off`, D-59), which leaves only that line.
 4. **The receiver has its own clock.** Grant expiry fires from a local timer, not only when a
    message arrives, and releases every held key (F6). The laptop's user is warned a minute
    before. At expiry input stops at once; the user may extend the grant within the extend

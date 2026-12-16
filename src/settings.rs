@@ -12,6 +12,7 @@
 //! clipboard-shortcut = leftctrl+leftalt+leftshift+c
 //! clipboard-ignore = keepass.exe, keepassxc.exe
 //! extend-window = 30                   # seconds to extend a grant that ran out; 0 = off
+//! notifications = on                   # or off: terminal lines only
 //! ```
 //!
 //! Keys are physical keys, named as in Linux's input codes (`leftctrl`, `a`, `f5`), or `key<n>`
@@ -79,6 +80,8 @@ pub struct Settings {
     /// after a grant to control this machine runs out, how long its user may extend it (D-58);
     /// zero never asks
     pub extend_window: Duration,
+    /// desktop notifications ("Controlled by", warnings); the terminal says it either way
+    pub notifications: bool,
 }
 
 impl Default for Settings {
@@ -92,6 +95,7 @@ impl Default for Settings {
             clipboard_ignore: DEFAULT_CLIPBOARD_IGNORE.map(String::from).to_vec(),
             share: None,
             extend_window: DEFAULT_EXTEND_WINDOW,
+            notifications: true,
         }
     }
 }
@@ -132,6 +136,7 @@ impl Settings {
                 "extend-window" => {
                     settings.extend_window = parse_extend_window(value).map_err(at)?
                 }
+                "notifications" => settings.notifications = parse_on_off(value).map_err(at)?,
                 other => return Err(at(format!("unknown setting `{other}`"))),
             }
         }
@@ -176,7 +181,11 @@ impl Settings {
              \n\
              # Seconds this machine's user has to extend control by another machine after it\n\
              # runs out (input comes back here at once); 0 never asks.\n\
-             extend-window = {}\n",
+             extend-window = {}\n\
+             \n\
+             # Desktop notifications when this machine is controlled; off leaves the terminal\n\
+             # lines only.\n\
+             notifications = {}\n",
             edge_text(&self.edge),
             key_names(&self.hotkey),
             key_names(&self.kill_switch),
@@ -184,7 +193,8 @@ impl Settings {
             key_names(&self.clipboard_shortcut),
             self.clipboard_ignore.join(", "),
             share_text(&self.share),
-            self.extend_window.as_secs()
+            self.extend_window.as_secs(),
+            if self.notifications { "on" } else { "off" }
         )
     }
 }
@@ -214,6 +224,15 @@ pub fn parse_share(text: &str) -> Result<Option<PathBuf>, String> {
         return Err(format!("give the shared folder's full path, not `{text}`"));
     }
     Ok(Some(path))
+}
+
+/// `on` (true) or `off` (false).
+pub fn parse_on_off(text: &str) -> Result<bool, String> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        other => Err(format!("give `on` or `off`, not `{other}`")),
+    }
 }
 
 /// The `extend-window` setting: whole seconds, 0 (or `off`) to `MAX_EXTEND_WINDOW`.

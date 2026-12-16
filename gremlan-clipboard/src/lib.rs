@@ -192,7 +192,7 @@ impl Assembler {
 pub fn describe(reason: NoClipboard) -> &'static str {
     match reason {
         NoClipboard::NotAllowed => "not allowed by that machine's pairing",
-        NoClipboard::Empty => "the clipboard holds no text",
+        NoClipboard::Empty => "the clipboard is empty (or holds no text)",
         NoClipboard::Sensitive => "it looks like a password (marked secret or from an ignored app)",
         NoClipboard::TooLarge => "it is over 60 KB",
         NoClipboard::Unavailable => "the clipboard could not be read",

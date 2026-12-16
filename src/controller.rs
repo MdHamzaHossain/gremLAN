@@ -118,6 +118,37 @@ pub enum FromLaptop {
     Nothing,
 }
 
+/// How long the PC doesn't cross after a locked laptop sent input back (D-55). The PC can't
+/// know when the laptop unlocks; without a pause, pushing at the edge crossed and bounced over
+/// and over, the cursor jumping between the screen's middle and the edge (Hamza, 2026-12-16).
+pub const LOCKED_PAUSE: Duration = Duration::from_secs(2);
+
+/// When the PC should not cross to the laptop: while the laptop's user is asked to extend
+/// (until `Granted`, D-58), and for `LOCKED_PAUSE` after the laptop said it is locked.
+#[derive(Debug, Default)]
+pub struct CrossingPause {
+    extending: bool,
+    locked_until: Option<Instant>,
+}
+
+impl CrossingPause {
+    pub fn locked(&mut self, now: Instant) {
+        self.locked_until = Some(now + LOCKED_PAUSE);
+    }
+
+    pub fn extending(&mut self) {
+        self.extending = true;
+    }
+
+    pub fn extended(&mut self) {
+        self.extending = false;
+    }
+
+    pub fn paused(&self, now: Instant) -> bool {
+        self.extending || self.locked_until.is_some_and(|until| now < until)
+    }
+}
+
 /// Reads the laptop's messages on the PC.
 pub struct LaptopMessages {
     laptop: PublicKey,

@@ -26,7 +26,7 @@ and every security rule has been broken on purpose once to see a test fail.
 | Each machine chooses its own edges: cross on touch, or only while chosen keys are held; hotkey changeable (`gremlan settings`) | Built, unit-tested; not yet run between machines |
 | Pairing by a 6-digit code compared on both screens; device keys pinned | Built; tested PC <-> T490s |
 | Per-device permissions (input, clipboard each way, shared folder read or modify, each separate) and a time-limited input grant | Built, tested |
-| A minute's warning before the grant runs out; then input comes back to the laptop, and its user may extend control within 30 s by typing a code shown on the laptop (`extend-window`) | Built, automated tests; not yet tried on the machines |
+| A minute's warning before the grant runs out; then input comes back to the laptop, and its user may extend control within 30 s by typing a code shown on the laptop (`extend-window`) | Built; extending and running out tested PC -> T490s |
 | "Controlled by <device>" shown on the laptop; no input while it is locked, and the PC takes input back when it is | Built; nothing injected while locked tested on the T490s (Hamza); the take-back (D-55) tested on Kali |
 | Shared clipboard (text, manual hotkey, automatic opt-in that sends only a new copy) | Works PC <-> laptop (shortcut both ways, `send`/`get`, auto mode; a secret-marked copy refused on the PC). On GNOME the laptop asks permission each time `receive` starts |
 | One shared folder per machine: browse, download, and (with modify) upload, replace, make folders, delete; changes logged with version numbers | Built; list, download, upload (to a new nested path too), replace, nested folders, delete, cancel, whole folders, Bangla and emoji names, the longest names and paths, and refusal without access tested PC -> T490s (about 11 MB/s); the laptop using the PC's folder not yet tried |
@@ -57,6 +57,7 @@ Then:
 | PC | `gremlan settings killswitch record` | the same for the kill switch; it must differ from the hotkey by at least one key each way |
 | Either | `gremlan settings clipboard auto` | also share the clipboard on crossing, only when something new was copied (`manual`: shortcut, `send`, `get` only) |
 | Either | `gremlan settings share <full path>` | the one folder paired devices may use, as each was allowed at pairing (`none` to stop) |
+| Laptop | `gremlan settings notifications off` | no desktop notifications; the terminal still says who controls this machine |
 | Laptop | `gremlan settings extend-window 30` | seconds you have to extend control after it runs out (`off`: it just ends) |
 
 `--edge` and `--hotkey` on `control` (and `--edge` on `receive`) change a setting for one run.

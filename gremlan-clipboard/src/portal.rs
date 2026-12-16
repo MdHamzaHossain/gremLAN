@@ -114,9 +114,18 @@ impl Clipboard for PortalClipboard {
                 ..Copied::default()
             });
         }
-        let text = match format {
-            Some(format) => Some(String::from_utf8_lossy(&self.read_format(&format)?).into_owned()),
-            None => None,
+        let text = match (format, &formats) {
+            (Some(format), Some(_)) => {
+                Some(String::from_utf8_lossy(&self.read_format(&format)?).into_owned())
+            }
+            // Nothing seen copied since this session started: the portal can only be asked, and
+            // with nothing on the clipboard it answers with an error. That is "empty", not "could
+            // not be read" (Hamza, 2026-12-16).
+            (Some(format), None) => self
+                .read_format(&format)
+                .ok()
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
+            (None, _) => None,
         };
         Ok(Copied {
             text,

@@ -37,6 +37,8 @@ Usage:
                                                    each was allowed at pairing
   gremlan settings extend-window <seconds>|off     after control by another machine runs out,
                                                    how long you may extend it (default 30)
+  gremlan settings notifications on|off            desktop notifications when controlled (the
+                                                   terminal lines stay)
   (record: press the keys and let go; Windows only. Keys look like leftctrl+leftshift.)
 
 --edge and --hotkey change the setting for one run only. While gremlan control runs, type
@@ -298,6 +300,11 @@ fn settings_command(args: &[String]) -> Result<(), String> {
             settings::save(&dir, &current)?;
             println!("Saved. It takes effect when gremlan receive or control next starts.");
         }
+        [name, value] if name == "notifications" => {
+            current.notifications = settings::parse_on_off(value)?;
+            settings::save(&dir, &current)?;
+            println!("Saved. It takes effect when gremlan receive next starts.");
+        }
         [name, seconds] if name == "extend-window" => {
             current.extend_window = settings::parse_extend_window(seconds)?;
             settings::save(&dir, &current)?;
@@ -369,6 +376,10 @@ fn settings_command(args: &[String]) -> Result<(), String> {
     println!(
         "  extend-window = {}  (seconds to extend control that ran out; 0 never asks)",
         current.extend_window.as_secs()
+    );
+    println!(
+        "  notifications = {}  (desktop notifications when controlled; the terminal says it anyway)",
+        if current.notifications { "on" } else { "off" }
     );
     Ok(())
 }
@@ -628,7 +639,8 @@ fn receive(args: &[String]) -> Result<(), String> {
         }
     }
 
-    struct Shown(u32);
+    /// The last notification's id, so the next replaces it; `None`: notifications are off.
+    struct Shown(Option<u32>);
     impl Indicator for Shown {
         fn show(&mut self, controller: Option<&str>) {
             let (summary, body) = match controller {
@@ -661,8 +673,11 @@ fn receive(args: &[String]) -> Result<(), String> {
     impl Shown {
         fn tell(&mut self, summary: &str, body: &str) {
             println!("{summary}");
-            match desktop::notify(summary, body, self.0) {
-                Ok(id) => self.0 = id,
+            let Some(last) = self.0 else {
+                return;
+            };
+            match desktop::notify(summary, body, last) {
+                Ok(id) => self.0 = Some(id),
                 Err(error) => eprintln!("(notification failed: {error})"),
             }
         }
@@ -696,7 +711,7 @@ fn receive(args: &[String]) -> Result<(), String> {
         Box::new(Uinput(device)),
         Box::new(Prompt(Mutex::new(()), Arc::clone(&terminal))),
         Box::new(Lock(LockWatcher::start())),
-        Box::new(Shown(0)),
+        Box::new(Shown(saved.notifications.then_some(0))),
     )
     .with_edge_keys(edge.clone())
     .with_extend_window(saved.extend_window)
@@ -905,6 +920,7 @@ fn control(args: &[String]) -> Result<(), String> {
     let laptop_locked = Arc::new(AtomicBool::new(false));
     // Set by the reader when the grant ran out and the laptop's user may extend it (D-58).
     let laptop_extending = Arc::new(AtomicBool::new(false));
+    let laptop_extended = Arc::new(AtomicBool::new(false));
     // What last crossed either way, shared by the reader (laptop text) and the sender (D-47).
     let last_shared_out = gremlan_clipboard::LastShared::default();
     let last_shared = last_shared_out.clone();
@@ -916,6 +932,7 @@ fn control(args: &[String]) -> Result<(), String> {
         let ended = Arc::clone(&ended);
         let laptop_locked = Arc::clone(&laptop_locked);
         let laptop_extending = Arc::clone(&laptop_extending);
+        let laptop_extended = Arc::clone(&laptop_extended);
         let store = store.clone();
         let name = laptop_name.clone();
         move || {
@@ -926,10 +943,13 @@ fn control(args: &[String]) -> Result<(), String> {
                     Ok(FromLaptop::Ended) => break,
                     Ok(FromLaptop::Locked) => laptop_locked.store(true, Ordering::SeqCst),
                     Ok(FromLaptop::Extending) => laptop_extending.store(true, Ordering::SeqCst),
-                    Ok(FromLaptop::Granted(seconds)) => println!(
-                        "{name} extended control by {} min; cross to it again.",
-                        (seconds / 60).max(1)
-                    ),
+                    Ok(FromLaptop::Granted(seconds)) => {
+                        laptop_extended.store(true, Ordering::SeqCst);
+                        println!(
+                            "{name} extended control by {} min; cross to it again.",
+                            (seconds / 60).max(1)
+                        )
+                    }
                     Ok(FromLaptop::Clipboard(n)) => println!("Clipboard from {name}: {n} bytes"),
                     Ok(FromLaptop::Refused(reason)) => {
                         println!("Clipboard from {name} not used: {}", describe(reason))
@@ -1002,20 +1022,32 @@ fn control(args: &[String]) -> Result<(), String> {
             .and_then(|bytes| writer.send(&bytes).map_err(|e| e.to_string()))
     };
     let mut last_sent = Instant::now();
+    let mut pause = controller::CrossingPause::default();
+    let mut paused = false;
     let reason = loop {
         if ended.load(Ordering::SeqCst) {
             break "the laptop ended control (grant over, refused or disconnected)";
         }
         if laptop_locked.swap(false, Ordering::SeqCst) {
+            pause.locked(Instant::now());
             capture.release();
             println!("{laptop_name} is locked; input is back here. Unlock it to cross again.");
         }
         if laptop_extending.swap(false, Ordering::SeqCst) {
+            // No crossing until the user there says yes: it would only bounce back (D-58).
+            pause.extending();
             capture.release();
             println!(
                 "{laptop_name}'s time ran out; input is back here. Waiting for someone at \
                  {laptop_name} to extend it..."
             );
+        }
+        if laptop_extended.swap(false, Ordering::SeqCst) {
+            pause.extended();
+        }
+        if pause.paused(Instant::now()) != paused {
+            paused = !paused;
+            capture.pause_crossing(paused);
         }
         if capture.kill_switch_pressed() {
             // The hook queued ReleaseAll and Leave (if input was on the laptop): send them, then

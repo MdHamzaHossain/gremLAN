@@ -272,3 +272,23 @@ fn the_extend_window_defaults_to_30_seconds_and_reads_back() {
         );
     }
 }
+
+/// Hamza, 2026-12-16: notifications can be turned off; on by default.
+#[test]
+fn notifications_default_to_on_and_can_be_turned_off() {
+    assert!(Settings::default().notifications);
+    let off = Settings::from_text("notifications = off").unwrap();
+    assert!(!off.notifications);
+    assert_eq!(Settings::from_text(&off.to_text()).unwrap(), off);
+    assert!(
+        Settings::from_text("notifications = ON")
+            .unwrap()
+            .notifications
+    );
+    for wrong in ["", "no", "0", "maybe"] {
+        assert!(
+            Settings::from_text(&format!("notifications = {wrong}")).is_err(),
+            "{wrong}"
+        );
+    }
+}

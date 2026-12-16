@@ -85,10 +85,13 @@ fn hotkey_toggles_both_ways() {
     let mut crossing = pc_with_laptop_on_the_right();
     assert!(matches!(
         crossing.on_hotkey(),
-        Transition::ToRemote { edge: Edge::Left }
+        Some(Transition::ToRemote { edge: Edge::Left })
     ));
     assert_eq!(crossing.focus(), Focus::Remote);
-    assert!(matches!(crossing.on_hotkey(), Transition::ToLocal { .. }));
+    assert!(matches!(
+        crossing.on_hotkey(),
+        Some(Transition::ToLocal { .. })
+    ));
     assert_eq!(crossing.focus(), Focus::Local);
 }
 
@@ -318,6 +321,35 @@ fn reset_forgets_held_keys() {
 #[test]
 fn the_hotkey_crosses_whatever_the_hold_keys() {
     let mut crossing = with_hold(&[LEFT_CTRL], &[LEFT_CTRL]);
-    assert!(matches!(crossing.on_hotkey(), Transition::ToRemote { .. }));
-    assert!(matches!(crossing.on_hotkey(), Transition::ToLocal { .. }));
+    assert!(matches!(
+        crossing.on_hotkey(),
+        Some(Transition::ToRemote { .. })
+    ));
+    assert!(matches!(
+        crossing.on_hotkey(),
+        Some(Transition::ToLocal { .. })
+    ));
+}
+
+/// D-58, found by Hamza 2026-12-16: while the laptop's user is asked to extend, every push at
+/// the edge crossed, was sent back, and the cursor jumped between the screen's middle and the
+/// edge. Paused, neither the edge nor the hotkey crosses; unpaused, both do again.
+#[test]
+fn a_paused_crossing_stays_here_until_unpaused() {
+    let mut crossing = pc_with_laptop_on_the_right();
+    crossing.set_paused(true);
+    assert_eq!(crossing.on_local_position(1919, 500), None);
+    assert_eq!(crossing.on_hotkey(), None);
+    assert_eq!(crossing.focus(), Focus::Local);
+    crossing.set_paused(false);
+    assert!(matches!(
+        crossing.on_local_position(1919, 500),
+        Some(Transition::ToRemote { .. })
+    ));
+    // pausing doesn't trap input on the remote side: the hotkey still comes back
+    crossing.set_paused(true);
+    assert!(matches!(
+        crossing.on_hotkey(),
+        Some(Transition::ToLocal { .. })
+    ));
 }

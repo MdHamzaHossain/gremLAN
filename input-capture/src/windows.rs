@@ -54,6 +54,8 @@ use crate::scancode::windows_to_evdev;
 
 /// Thread message asking the hook thread to bring input back to this machine.
 const WM_GREMLAN_RELEASE: u32 = WM_APP + 1;
+/// wparam 1 pauses crossing, 0 resumes it (`WindowsCapture::pause_crossing`)
+const WM_GREMLAN_PAUSE: u32 = WM_APP + 2;
 
 // evdev button codes (linux/input-event-codes.h)
 const BTN_LEFT: u16 = 0x110;
@@ -154,6 +156,14 @@ impl WindowsCapture {
         // SAFETY: plain message post to a thread id we own; fails harmlessly if it has exited.
         unsafe { PostThreadMessageW(self.thread_id, WM_GREMLAN_RELEASE, 0, 0) };
     }
+
+    /// Stop (or resume) crossing to the remote machine, by edge or hotkey, while it won't take
+    /// input (its grant ran out and its user is being asked, D-58). Doesn't bring input back:
+    /// call `release` for that.
+    pub fn pause_crossing(&self, paused: bool) {
+        // SAFETY: as in `release`.
+        unsafe { PostThreadMessageW(self.thread_id, WM_GREMLAN_PAUSE, usize::from(paused), 0) };
+    }
 }
 
 impl Drop for WindowsCapture {
@@ -249,6 +259,8 @@ fn run_hook_thread(setup: Setup, events: Sender<Event>, ready: Sender<Result<u32
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if msg.message == WM_GREMLAN_RELEASE {
                 with_state(|state| state.force_local());
+            } else if msg.message == WM_GREMLAN_PAUSE {
+                with_state(|state| state.crossing.set_paused(msg.wParam != 0));
             }
         }
 
@@ -349,8 +361,9 @@ impl HookState {
             return true;
         }
         if self.hotkey.on_key(key, state) {
-            let transition = self.crossing.on_hotkey();
-            self.apply(transition);
+            if let Some(transition) = self.crossing.on_hotkey() {
+                self.apply(transition);
+            }
             return true;
         }
 

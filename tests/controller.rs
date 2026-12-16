@@ -210,3 +210,21 @@ fn the_laptops_extending_and_new_grant_are_passed_on() {
     let request = Message::Control(Control::RequestInput).encode().unwrap();
     assert!(messages.on_message(&request, &store, None).is_err());
 }
+
+/// Hamza, 2026-12-16: pushing at the edge while the laptop won't take input made the cursor jump.
+/// The PC doesn't cross while the laptop's user is asked to extend (until the new grant), nor
+/// for a moment after a locked bounce.
+#[test]
+fn the_pc_pauses_crossing_while_extending_and_briefly_after_a_lock() {
+    use gremlan::controller::{CrossingPause, LOCKED_PAUSE};
+    let now = std::time::Instant::now();
+    let mut pause = CrossingPause::default();
+    assert!(!pause.paused(now));
+    pause.extending();
+    assert!(pause.paused(now + std::time::Duration::from_secs(3600)));
+    pause.extended();
+    assert!(!pause.paused(now));
+    pause.locked(now);
+    assert!(pause.paused(now + LOCKED_PAUSE / 2));
+    assert!(!pause.paused(now + LOCKED_PAUSE));
+}
