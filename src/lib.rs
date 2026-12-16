@@ -6,6 +6,7 @@ pub mod controller;
 #[cfg(target_os = "linux")]
 pub mod desktop;
 pub mod folder_commands;
+pub mod multi;
 pub mod pairing;
 pub mod receiver;
 pub mod settings;

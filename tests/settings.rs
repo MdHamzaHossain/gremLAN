@@ -430,6 +430,7 @@ fn a_layout_that_is_unclear_is_refused() {
         "laptop-a@192.0.2.11 right of laptop-a",                            // beside itself
         "laptop-a@192.0.2.11 right; laptop-a@192.0.2.12 left",              // twice
         "pc@192.0.2.11 right",                                              // the PC's name
+        "all@192.0.2.11 right",                                             // every laptop (D-82)
         "laptop a@192.0.2.11 right",                                        // a space in the name
         "laptop-a@192.0.2.11/x right",                                      // not an address
         "laptop-a@192.0.2.11 right 100",                                    // shift without a sign

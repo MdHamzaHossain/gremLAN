@@ -372,7 +372,8 @@ fn parse_placement(entry: &str) -> Result<Placement, String> {
     })
 }
 
-/// A layout name: 1 to 32 letters, digits, `-`, `_` or `.`; `pc` means this machine.
+/// A layout name: 1 to 32 letters, digits, `-`, `_` or `.`; `pc` means this machine and `all`
+/// every laptop.
 fn check_layout_name(name: &str) -> Result<(), String> {
     let ok = (1..=32).contains(&name.len())
         && name
@@ -385,6 +386,9 @@ fn check_layout_name(name: &str) -> Result<(), String> {
     }
     if name.eq_ignore_ascii_case("pc") {
         return Err("`pc` means this machine; give the laptop another name".into());
+    }
+    if name.eq_ignore_ascii_case("all") {
+        return Err("`all` means every laptop (D-82); give the laptop another name".into());
     }
     Ok(())
 }
