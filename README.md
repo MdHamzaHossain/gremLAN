@@ -61,7 +61,7 @@ Then:
 | Either | `gremlan settings share <full path>` | the one folder paired devices may use, as each was allowed at pairing (`none` to stop) |
 | Laptop | `gremlan settings notifications off` | no desktop notifications; the terminal still says who controls this machine |
 | Laptop | `gremlan settings extend-window 30` | seconds you have to extend control after it runs out (`off`: it just ends) |
-| Laptop | `gremlan settings receive-timeout 30` | minutes `receive` waits with nobody connected before it stops (`0`: never) |
+| Laptop | `gremlan settings receive-timeout 30` | minutes `receive` waits with nobody connected before it stops (`0`: never; tested with `--once` on the T490s) |
 
 `--edge` and `--hotkey` on `control` (and `--edge` on `receive`) change a setting for one run.
 
