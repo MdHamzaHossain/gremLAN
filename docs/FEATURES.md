@@ -42,6 +42,7 @@ the machine are in the matrix.
 | Switch hotkey (Ctrl+Alt+Shift+G) | Always brings input back to the PC. Tested. |
 | Edge crossing only while chosen keys are held | `settings edge <keys>`; each machine chooses its own edges. Tested on the Fedora laptop. |
 | Kill switch (Ctrl+Alt+Shift+K) | Input back at once, connection closed, the laptop must allow again. Tested. |
+| Kill switch on the laptop | `kill` in `receive`, or the same hotkey on the laptop: everyone disconnected, keys released, receiving stops. Automated tests only so far; not yet tried by hand. |
 | A time-limited grant | You choose, per connection: an hour, or 1 to 480 minutes. It ends on disconnect. |
 | A minute's warning, then an extension | When the grant runs out, input comes back to the laptop; within the extend window (30 s) you may extend by typing a fresh 4-digit code. No answer ends control. Tested PC -> Fedora. |
 | The controlling PC can't renew itself | It is never asked about again while it holds the grant; another device asking while one controls pauses the first one's input and needs the code. Unit-tested (D-61). |

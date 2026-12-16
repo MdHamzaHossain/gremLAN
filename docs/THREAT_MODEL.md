@@ -152,6 +152,13 @@ breaks caught (pin check off, frame check off, channel continuing after a failur
   a stranger's handshakes can't keep it running (`an_unpaired_device_cannot_keep_receive_awake`);
   it never stops while a device is connected (`receive_does_not_stop_while_a_device_is_connected`,
   `the_stop_rule`, `once_stops_when_the_first_session_ends`).
+- Kill switch on the laptop (D-73): `Receiver::kill` ends every grant, releases every key, closes every
+  session and folder connection, and makes `serve_until` return; afterwards a paired device can't
+  connect or be asked, and input on an old connection injects nothing
+  (`the_kill_switch_disconnects_everyone_and_stops_receive`, `after_the_kill_switch_nothing_more_gets_in`).
+  It only reduces access, so it can't be abused by a PC that types the keys. The hotkey comes from the
+  desktop's portal, not a keyboard read. **Limit:** the hotkey is untested by hand; without a portal
+  only the terminal's `kill` works.
 - Kill switch (D-34, PC): left Ctrl+Alt+Shift+K by default, physical keys only (injected events
   are ignored like all others). Checked before the hotkey; brings input back, sends `ReleaseAll`
   and `Leave`, then the PC closes the connection, which ends the laptop's session and drops its

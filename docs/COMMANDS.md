@@ -83,6 +83,13 @@ Keys while it runs:
 
 These work on both sides. Type them in the terminal where gremLAN is running.
 
+### Kill switch (laptop)
+
+| Command | What happens |
+|---|---|
+| `kill` (typed in `receive`, even while a question is waiting) | Closes every connection, releases every key, and stops `receive`. Anyone must ask and be allowed again after you start it. |
+| Ctrl+Alt+Shift+K on the laptop (the `killswitch` setting) | The same. It uses the desktop's global shortcuts portal, so GNOME may ask once to allow it; if the desktop has no portal, `receive` says so at start and `kill` is the way. |
+
 ### Clipboard
 
 | Command | What happens |

@@ -25,6 +25,7 @@ and every security rule has been broken on purpose once to see a test fail.
 | Windows PC controls a Linux laptop's mouse and keyboard over the network (GNOME, Wayland) | Built; tested PC -> Fedora; on Kali by a self-test and by crossing to it while locked |
 | Cross by the screen edge, or with a hotkey (Ctrl+Alt+Shift+G) that always brings input back | Built; tested PC -> Fedora (cross, return by edge, cross again, hotkey) |
 | Kill switch (Ctrl+Alt+Shift+K): input back at once, connection closed, the laptop must allow again | Built; tested PC -> Fedora |
+| The laptop has a kill switch too (D-73): type `kill` in `receive`, or press the hotkey; every connection closes, every key is released, `receive` stops | Built; automated tests on the PC, Fedora and Kali; the hotkey and `kill` not yet tried by hand |
 | Each machine chooses its own edges: cross on touch, or only while chosen keys are held; hotkey changeable (`gremlan settings`) | Built, unit-tested; not yet run between machines |
 | Pairing by a 6-digit code compared on both screens; device keys pinned | Built; tested PC <-> Fedora |
 | Per-device permissions (input, clipboard each way, shared folder read or modify, each separate) and a time-limited input grant | Built, tested |
