@@ -43,3 +43,13 @@ ul.devices li{padding:9px 6px;border-bottom:1px solid var(--rule)}
 .big{border:1.5px solid var(--ink);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:3px;font:inherit;font-weight:700;cursor:pointer}
 .big.off{background:transparent;color:var(--ink)}
 .big:disabled,.small:disabled{opacity:.45;cursor:default}
+/* Buttons answer the pointer: hover, press, and the pressed/selected look stay distinct. */
+button{transition:background-color .12s,color .12s,border-color .12s,transform .06s}
+.small:not(:disabled):hover,.seg button[aria-pressed=false]:hover,nav button:not([aria-selected=true]):hover{background:var(--panel)}
+.small:not(:disabled):active,.seg button[aria-pressed=false]:active,nav button:not([aria-selected=true]):active{background:var(--rule);transform:translateY(1px)}
+.big:not(:disabled):hover,.seg button[aria-pressed=true]:hover{background:var(--olive);border-color:var(--olive);color:var(--on)}
+.big:not(:disabled):active,.seg button[aria-pressed=true]:active{background:var(--oink);border-color:var(--oink);color:var(--on);transform:translateY(1px)}
+.big.off:not(:disabled):hover{background:var(--panel);border-color:var(--ink);color:var(--ink)}
+.big.off:not(:disabled):active{background:var(--rule);border-color:var(--ink);color:var(--ink)}
+button:not(:disabled){cursor:pointer}
+@media (prefers-reduced-motion:reduce){button{transition:none}}
