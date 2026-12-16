@@ -24,9 +24,15 @@ gremlan-trust = { path = "gremlan-trust" }
 # On every OS: its layout and walk logic is plain code the PC uses and every OS tests.
 input-capture = { path = "input-capture" }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+# Injection: Linux (uinput) and Windows (SendInput).
 input-injection = { path = "input-injection" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "6.6.0", default-features = false, features = ["proxy", "default-rt"] }
+
+[target.'cfg(windows)'.dependencies]
+# The receiver's kill switch hotkey (RegisterHotKey); the same crate the capture side uses.
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [profile.release]
 # Whole-program optimisation: drops the many copies of generic D-Bus code the clipboard portal

@@ -70,6 +70,8 @@ the docs (`FEATURES.md`) just don't repeat the gap.
 | Shared folder: `cancel` mid-transfer leaves nothing | tested 2026-12-16 PC -> laptop: cancelled `upload --replace` left the old file (same hash, no version 2), cancelled download left no file | tested 2026-12-16: no `.gremlan-` temp files | not yet tried | |
 | Shared folder speed over the LAN | tested 2026-12-16: 200 MB up 17.8 s, down 17.2 s (about 11 MB/s) | tested 2026-12-16 | not yet tried | loopback: 59 MB/s up, 83 MB/s down; the LAN link sets the pace |
 | Manual connect by IP | tested 2026-12-15 and after: every real run used `gremlan pair <ip>` and `gremlan control <ip>` (192.0.2.11); there is no discovery, so it is the only way to connect | tested (serving) | tested 2026-12-16: `control 192.0.2.12` (by hand) | a blocked discovery can't matter: none exists in v1 |
+| PC controls a Windows machine (the T490s booted into Windows): crossing, keys, buttons, scroll, kill switch hotkey, lock screen pause | not yet tried | | | v2 (D-87, D-88): the Windows injection and `receive` are built and pass the automated suite (447/447); none of it has run on a real second Windows machine. Input only: clipboard and folder are refused there |
+| A Linux machine controls another machine (Linux capture) | not yet tried | | | v2 (D-88): the InputCapture portal was proven by a throwaway spike on the Fedora laptop (D-89); the module is not built |
 
 Conditions still to cover: Wi-Fi client isolation, blocked multicast, elevated windows and lock
 screen on the PC, keyboard layouts (including Bangla), sleep and resume.

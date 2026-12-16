@@ -12,3 +12,6 @@ pub mod receiver;
 pub mod settings;
 #[cfg(target_os = "linux")]
 pub mod shortcut;
+#[cfg(windows)]
+#[path = "shortcut_windows.rs"]
+pub mod shortcut;

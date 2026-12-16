@@ -1339,6 +1339,7 @@ dependencies = [
  "gremlan-trust",
  "input-capture",
  "input-injection",
+ "windows-sys 0.101.0",
  "zbus",
 ]
 
@@ -1749,7 +1750,9 @@ name = "input-injection"
 version = "0.1.0"
 dependencies = [
  "gremlan-proto",
+ "input-capture",
  "libc",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

@@ -372,6 +372,14 @@ fn settings_command(args: &[String]) -> Result<(), String> {
 fn start_folder(dir: &std::path::Path, saved: &settings::Settings) -> gremlan_files::Host {
     use gremlan_files::{ChangeLog, Host, SharedFolder};
 
+    // Not built for receiving on Windows yet: refused here, so nothing is ever offered.
+    if cfg!(windows) {
+        if saved.share.is_some() {
+            println!("Shared folder: not available when receiving on Windows yet.");
+        }
+        return Host::none();
+    }
+
     let Some(path) = &saved.share else {
         return Host::none();
     };
@@ -448,9 +456,9 @@ fn record() -> Result<Vec<u16>, String> {
     )
 }
 
-// ---------------- receive (Linux)
+// ---------------- receive (Linux and Windows)
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn receive(args: &[String]) -> Result<(), String> {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc, Mutex};
@@ -458,15 +466,20 @@ fn receive(args: &[String]) -> Result<(), String> {
 
     use std::path::PathBuf;
 
+    #[cfg(target_os = "linux")]
     use gremlan::desktop::{self, LockWatcher};
     use gremlan::receiver::{
         self, GrantPrompt, Indicator, Injector, LockState, Receiver, Stop, Stopped,
     };
     use gremlan_proto::Event;
-    use input_injection::UinputDevice;
+    #[cfg(windows)]
+    use input_injection::SendInputDevice as InputDevice;
+    #[cfg(target_os = "linux")]
+    use input_injection::UinputDevice as InputDevice;
 
-    struct Uinput(UinputDevice);
-    impl Injector for Uinput {
+    /// Linux writes to uinput, Windows calls SendInput; both take the same events.
+    struct Injected(InputDevice);
+    impl Injector for Injected {
         fn inject(&mut self, event: Event) -> Result<(), String> {
             self.0.inject(event).map_err(|e| e.to_string())
         }
@@ -475,10 +488,22 @@ fn receive(args: &[String]) -> Result<(), String> {
         }
     }
 
+    #[cfg(target_os = "linux")]
     struct Lock(LockWatcher);
+    #[cfg(target_os = "linux")]
     impl LockState for Lock {
         fn is_locked(&self) -> bool {
             self.0.is_locked()
+        }
+    }
+
+    /// Windows: the session lock, which fails closed (D-64).
+    #[cfg(windows)]
+    struct Lock;
+    #[cfg(windows)]
+    impl LockState for Lock {
+        fn is_locked(&self) -> bool {
+            input_capture::is_locked()
         }
     }
 
@@ -698,10 +723,14 @@ fn receive(args: &[String]) -> Result<(), String> {
             let Some(last) = self.0 else {
                 return;
             };
+            #[cfg(target_os = "linux")]
             match desktop::notify(summary, body, last) {
                 Ok(id) => self.0 = Some(id),
                 Err(error) => eprintln!("(notification failed: {error})"),
             }
+            // Windows notifications are not built yet: the terminal line above is the notice.
+            #[cfg(windows)]
+            let _ = (body, last);
         }
     }
 
@@ -719,9 +748,12 @@ fn receive(args: &[String]) -> Result<(), String> {
         Some(size) => size,
         None => detect_screen().ok_or("cannot find the screen size; give --screen WxH")?,
     };
-    let device = UinputDevice::create().map_err(|e| {
+    #[cfg(target_os = "linux")]
+    let device = InputDevice::create().map_err(|e| {
         format!("{e}\n(gremLAN needs access to /dev/uinput; see the udev rule in the README)")
     })?;
+    #[cfg(windows)]
+    let device = InputDevice::create().map_err(|e| e.to_string())?;
     let listener = TcpListener::bind(("0.0.0.0", options.port))
         .map_err(|e| format!("cannot listen on port {}: {e}", options.port))?;
 
@@ -730,9 +762,12 @@ fn receive(args: &[String]) -> Result<(), String> {
         key,
         store,
         screen,
-        Box::new(Uinput(device)),
+        Box::new(Injected(device)),
         Box::new(Prompt(Mutex::new(()), Arc::clone(&terminal))),
+        #[cfg(target_os = "linux")]
         Box::new(Lock(LockWatcher::start())),
+        #[cfg(windows)]
+        Box::new(Lock),
         Box::new(Shown(saved.notifications.then_some(0))),
     )
     .with_edge_keys(edge.clone())
@@ -881,9 +916,29 @@ fn detect_screen() -> Option<(u32, u32)> {
     })
 }
 
-#[cfg(not(target_os = "linux"))]
+/// Windows has no clipboard backend for receiving yet (input only, D-87): none is offered.
+#[cfg(windows)]
+fn start_clipboard(
+    _dir: &std::path::Path,
+    _store: &gremlan_trust::TrustStore,
+) -> Option<Box<dyn gremlan_clipboard::Clipboard>> {
+    println!("Clipboard: not available when receiving on Windows yet.");
+    None
+}
+
+/// This PC's main screen in physical pixels.
+#[cfg(windows)]
+fn detect_screen() -> Option<(u32, u32)> {
+    let desktop = input_capture::desktop();
+    Some((
+        u32::try_from(desktop.right - desktop.left).ok()?,
+        u32::try_from(desktop.bottom - desktop.top).ok()?,
+    ))
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn receive(_args: &[String]) -> Result<(), String> {
-    Err("receiving input is Linux-only in this version".into())
+    Err("receiving input needs Linux or Windows in this version".into())
 }
 
 // ---------------- control (Windows)
