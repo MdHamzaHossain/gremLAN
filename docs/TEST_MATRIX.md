@@ -21,6 +21,8 @@ chose not to repeat them by hand, as the code is the same as on the T490s.
 | Windows capture alone (`capture_print` example) | — | — | — | PC only: not yet tried by a person (hooks install and remove cleanly, 2026-12-15, run by Claude) |
 | Lock state read through logind `LockedHint` (zbus probe, static musl, over SSH) | tested 2026-12-15: false unlocked, true while locked | tested 2026-12-15: false unlocked; locked not yet tried | tested 2026-12-16: gremLAN saw the lock (D-55 take-back worked); loginctl showed LockedHint yes/no | Reads the user's display session, so it works from SSH too |
 | Desktop notification from gremLAN (`desktop_probe`) | tested 2026-12-15: seen by Hamza | not yet tried | not yet tried | |
+| Clipboard: `send` on the laptop with an empty clipboard says it is empty (D-59) | tested 2026-12-16 (Hamza) | — | not yet tried | |
+| `notifications off`: no desktop notifications, the terminal lines stay (D-59) | tested 2026-12-16 (Hamza) | — | not yet tried | |
 | PC lock screen / UAC not captured (cross, Win+L, type; `capture_print` must print nothing) | — | — | — | PC only: not yet tried |
 | Input: mouse movement | tested 2026-12-15: worked (Hamza) | not yet tried | tested 2026-12-16: worked (Hamza) | first real run, `gremlan control` -> `gremlan receive` |
 | Input: keyboard, letters and modifiers | tested 2026-12-15: worked (Hamza; which keys not noted) | not yet tried | tested 2026-12-16: typing worked (Hamza) | layouts not checked |
