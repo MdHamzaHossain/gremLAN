@@ -180,8 +180,11 @@ files created `0644`.
   (password guesses), and reach anything the lock screen allows. `[QUESTION]` refuse input while
   the receiver is locked (logind's `LockedHint`; Puku notes it flips slightly after the lock
   appears)?
-- **The PC's own lock screen and UAC prompts.** Low-level hooks should not see the secure
-  desktop, so the PC's password should never be captured. Not yet tested (test matrix).
+- **The PC's own lock screen and UAC prompts.** Tested 2026-12-16 with `capture_print` (Win+L
+  on the PC, then mouse moved on the lock screen, then unlocked): no key was captured, the
+  password included, **but the mouse was: it crossed twice on the lock screen.** So someone at a
+  locked PC could move (and likely click) the laptop's pointer while a grant lasts. Open: see
+  D-64. UAC not yet tested.
 - **Malware on either machine** with the user's rights can read the key file and act as that
   device. gremLAN can't defend against its own user account being compromised.
 - **Denial of service** on the LAN (connection floods). Bounded by timeouts and one session per
