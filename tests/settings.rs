@@ -1,5 +1,7 @@
 //! Tests for `src/settings.rs`: the settings file and key names.
 
+use std::time::Duration;
+
 use gremlan::settings::{self, Settings, DEFAULT_HOTKEY, DEFAULT_KILL_SWITCH};
 
 #[test]
@@ -247,4 +249,26 @@ fn a_share_line_with_a_hash_is_refused_not_cut_short() {
     assert!(Settings::from_text("share = C:\\work#2\n").is_err());
     assert!(Settings::from_text("share = /home/me/secret # notes\n").is_err());
     assert!(Settings::from_text("# share = /x\n").is_ok());
+}
+
+/// D-58 (Hamza, 2026-12-16): the window to extend a grant that ran out is this machine's own
+/// setting, 30 s unless the file says otherwise; 0 or `off` never asks.
+#[test]
+fn the_extend_window_defaults_to_30_seconds_and_reads_back() {
+    assert_eq!(Settings::default().extend_window, Duration::from_secs(30));
+    for (text, seconds) in [("45", 45), ("0", 0), ("off", 0), ("300", 300)] {
+        let settings = Settings::from_text(&format!("extend-window = {text}")).unwrap();
+        assert_eq!(
+            settings.extend_window,
+            Duration::from_secs(seconds),
+            "{text}"
+        );
+        assert_eq!(Settings::from_text(&settings.to_text()).unwrap(), settings);
+    }
+    for wrong in ["301", "-1", "30s", "", "1.5", "lots"] {
+        assert!(
+            Settings::from_text(&format!("extend-window = {wrong}")).is_err(),
+            "{wrong}"
+        );
+    }
 }

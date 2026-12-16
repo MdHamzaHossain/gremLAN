@@ -12,6 +12,13 @@
 //! ends, every held key is released. Whenever a grant ends (expired, replaced, session over), its
 //! holder is told `Ended`; `Leave` only gives up control for now, and the grant stays.
 //!
+//! A grant running out (D-57, D-58): the user is warned shortly before. At expiry input comes
+//! back here at once (keys released, the PC's input refused), but the connection stays open for
+//! the extend window: the PC is told `Extending`, and this machine's user is asked whether to
+//! extend. Yes gives a new grant (`Granted`); no, or the window passing, sends `Ended`. The PC's
+//! input is refused while asking, and the answer needs a code shown only then
+//! (`extend_answer`), so the PC can't answer for the user, not even with text typed before.
+//!
 //! Clipboard (D-36), decided here for this machine's clipboard:
 //! - text is written only from a device with `clipboard-in`, never while locked;
 //! - this clipboard is sent only to a device with `clipboard-out`, never while locked, never if
@@ -71,6 +78,12 @@ pub const REFUSAL_PAUSE: Duration = Duration::from_secs(60);
 /// closed at once (review 2026-12-16, Puku files-2 F3).
 pub const MAX_FOLDER_CONNECTIONS: usize = 4;
 
+/// The user is warned this long before a grant runs out (half the grant, if that is shorter).
+pub const WARN_BEFORE: Duration = Duration::from_secs(60);
+
+/// Longest extension the user can type, in minutes (the same as a first grant).
+pub const MAX_EXTEND_MINUTES: u64 = 480;
+
 /// Where input goes on this machine (uinput on Linux, a recorder in tests).
 pub trait Injector: Send {
     fn inject(&mut self, event: Event) -> Result<(), String>;
@@ -80,6 +93,16 @@ pub trait Injector: Send {
 /// Asks this machine's user whether a device may control it, and for how long. `None` is no.
 pub trait GrantPrompt: Send + Sync {
     fn ask(&self, device_name: &str) -> Option<Duration>;
+
+    /// The device's grant ran out (D-58): ask whether to extend it, and for how long. Stop and
+    /// answer `None` as soon as `still_wanted` turns false (the window passed, the device
+    /// disconnected, or another was granted). The device's input is refused meanwhile, but it
+    /// may have typed into this terminal before: only an answer it can't know in advance may
+    /// count (`extend_code`, `extend_answer`). Unless implemented, never extends.
+    fn ask_extend(&self, device_name: &str, still_wanted: &dyn Fn() -> bool) -> Option<Duration> {
+        let _ = (device_name, still_wanted);
+        None
+    }
 }
 
 /// Whether this machine is locked. Must answer true when unsure (D-21).
@@ -90,6 +113,11 @@ pub trait LockState: Send + Sync {
 /// Shows who controls this machine (terminal line, desktop notification).
 pub trait Indicator: Send {
     fn show(&mut self, controller: Option<&str>);
+
+    /// `controller`'s grant runs out in `left` (D-57). Not a question: nothing to answer.
+    fn warn(&mut self, controller: &str, left: Duration) {
+        let _ = (controller, left);
+    }
 }
 
 pub struct Receiver {
@@ -122,6 +150,8 @@ pub struct Receiver {
     /// when the user last refused each device control (`REFUSAL_PAUSE`)
     refused: Mutex<HashMap<PublicKey, Instant>>,
     refusal_pause: Duration,
+    /// how long the user may extend a grant that ran out; zero never asks (D-58)
+    extend_window: Duration,
 }
 
 /// A folder another machine offered: ask it things with `Receiver::ask_folder`.
@@ -163,6 +193,20 @@ struct State {
     peers: HashMap<SessionId, PublicKey>,
     /// last controller the indicator showed
     shown: Option<PublicKey>,
+    /// the grant to warn about: its session, when to warn, when it runs out
+    warning: Option<(SessionId, Instant, Instant)>,
+    /// a grant that ran out, whose session waits for the user's answer (D-58)
+    extending: Option<Extending>,
+    /// numbers each extend question, so an old one can tell it's over
+    asks: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Extending {
+    session: SessionId,
+    /// the end of the extend window
+    until: Instant,
+    ask: u64,
 }
 
 impl Receiver {
@@ -189,6 +233,9 @@ impl Receiver {
                 sockets: HashMap::new(),
                 peers: HashMap::new(),
                 shown: None,
+                warning: None,
+                extending: None,
+                asks: 0,
             }),
             next_session: AtomicU64::new(1),
             receive_timeout: RECEIVE_TIMEOUT,
@@ -203,7 +250,15 @@ impl Receiver {
             folder_served: Mutex::new(HashMap::new()),
             refused: Mutex::new(HashMap::new()),
             refusal_pause: REFUSAL_PAUSE,
+            extend_window: crate::settings::DEFAULT_EXTEND_WINDOW,
         }
+    }
+
+    /// How long the user may extend a grant that ran out (this machine's `extend-window`);
+    /// zero ends it at once, as before D-58.
+    pub fn with_extend_window(mut self, window: Duration) -> Self {
+        self.extend_window = window;
+        self
     }
 
     /// How long a device isn't asked again after a refusal (`REFUSAL_PAUSE` unless set).
@@ -362,12 +417,38 @@ impl Receiver {
         }
     }
 
-    /// End expired grants, follow the lock state, update the indicator.
-    pub fn tick(&self, now: Instant) {
+    /// End expired grants (asking to extend them), end extend windows, warn before a grant runs
+    /// out, follow the lock state, update the indicator.
+    pub fn tick(self: &Arc<Self>, now: Instant) {
         let locked = self.lock.is_locked();
         let mut state = self.lock_state();
-        let before = state.gate.grant_holder();
+        let mut before = state.gate.grant_holder();
         let mut release = state.gate.tick(now);
+        // In `gate.tick` only expiry removes a grant.
+        if let Some(session) = before.filter(|_| state.gate.grant_holder().is_none()) {
+            if self.grant_ran_out(&mut state, session, now) {
+                before = None; // asked, not ended: no `Ended` yet
+            }
+        }
+        if let Some(waiting) = state.extending.filter(|waiting| now >= waiting.until) {
+            state.extending = None;
+            queue(&state, waiting.session, Control::Ended);
+        }
+        if let Some((session, at, expires)) = state.warning {
+            if state.gate.grant_holder() != Some(session) {
+                state.warning = None;
+            } else if now >= at {
+                state.warning = None;
+                let name = state
+                    .peers
+                    .get(&session)
+                    .map(|peer| self.name_of(peer))
+                    .unwrap_or_default();
+                state
+                    .indicator
+                    .warn(&name, expires.saturating_duration_since(now));
+            }
+        }
         let newly_locked = state.gate.set_locked(locked);
         if newly_locked {
             // Locked while controlled: the PC takes input back at once (D-55).
@@ -382,8 +463,95 @@ impl Receiver {
         self.after_change(&mut state, before);
     }
 
+    /// `session`'s grant just ran out (D-58). With an extend window, the PC is told `Extending`
+    /// and the user is asked on another thread; returns true. Without one, returns false: the
+    /// caller's `after_change` sends `Ended`. Input is refused either way: the grant is gone.
+    fn grant_ran_out(
+        self: &Arc<Self>,
+        state: &mut State,
+        session: SessionId,
+        now: Instant,
+    ) -> bool {
+        let Some(peer) = state.peers.get(&session).copied() else {
+            return false;
+        };
+        if self.extend_window.is_zero() {
+            return false;
+        }
+        state.asks += 1;
+        let ask = state.asks;
+        state.extending = Some(Extending {
+            session,
+            until: now + self.extend_window,
+            ask,
+        });
+        state.warning = None;
+        queue(state, session, Control::Extending);
+        let receiver = Arc::clone(self);
+        std::thread::spawn(move || receiver.ask_extend(peer, session, ask));
+        true
+    }
+
+    /// The extend question, asked without holding the state lock.
+    fn ask_extend(&self, peer: PublicKey, session: SessionId, ask: u64) {
+        let current = |state: &State| state.extending.is_some_and(|waiting| waiting.ask == ask);
+        let still_wanted = || current(&self.lock_state());
+        let answer = self.prompt.ask_extend(&self.name_of(&peer), &still_wanted);
+        let mut state = self.lock_state();
+        // Over meanwhile (window passed, disconnected, another device granted): whoever ended
+        // it has told the PC.
+        if !current(&state) {
+            return;
+        }
+        state.extending = None;
+        let before = state.gate.grant_holder();
+        let reply = match answer {
+            Some(duration) => self.give_grant(&mut state, peer, session, duration, Instant::now()),
+            None => {
+                // as after any "no": not asked again for a while (D-53)
+                lock_any(&self.refused).insert(peer, Instant::now());
+                Control::Ended
+            }
+        };
+        self.after_change(&mut state, before);
+        queue(&state, session, reply);
+    }
+
+    /// Grant `peer` control in `session` (asked or extended; the capability is checked again)
+    /// and set the warning. Returns the reply for the PC.
+    fn give_grant(
+        &self,
+        state: &mut State,
+        peer: PublicKey,
+        session: SessionId,
+        duration: Duration,
+        now: Instant,
+    ) -> Control {
+        let release = match state.gate.grant(&self.store, peer, session, duration, now) {
+            Ok(release) => release,
+            Err(_) => return Control::Ended,
+        };
+        if release {
+            release_all(state);
+        }
+        let duration = duration.min(gremlan_trust::gate::MAX_GRANT);
+        state.warning = Some((
+            session,
+            now + duration - WARN_BEFORE.min(duration / 2),
+            now + duration,
+        ));
+        // A new grant ends any extend question; another session waiting on one is told.
+        if let Some(waiting) = state.extending.take() {
+            if waiting.session != session {
+                queue(state, waiting.session, Control::Ended);
+            }
+        }
+        let seconds = duration.as_secs().clamp(1, u64::from(u32::MAX)) as u32;
+        Control::Granted { seconds }
+    }
+
     /// One connection, from handshake to end.
-    pub fn handle(&self, stream: TcpStream) -> Result<(), String> {
+    pub fn handle(self: &Arc<Self>, stream: TcpStream) -> Result<(), String> {
         stream
             .set_read_timeout(Some(HANDSHAKE_TIMEOUT))
             .map_err(|e| e.to_string())?;
@@ -441,6 +609,12 @@ impl Receiver {
         if state.gate.session_ended(session) {
             release_all(&mut state);
         }
+        if state
+            .extending
+            .is_some_and(|waiting| waiting.session == session)
+        {
+            state.extending = None; // the question is withdrawn
+        }
         self.after_change(&mut state, before);
         state.writers.remove(&session);
         state.sockets.remove(&session);
@@ -449,7 +623,7 @@ impl Receiver {
     }
 
     fn read_loop(
-        &self,
+        self: &Arc<Self>,
         reader: &mut ChannelReader<TcpStream>,
         peer: PublicKey,
         session: SessionId,
@@ -645,13 +819,11 @@ impl Receiver {
     }
 
     /// Returns true if this was a `Leave` that was let through (the controller crossed back).
-    fn on_input(&self, peer: PublicKey, session: SessionId, event: Event) -> bool {
+    fn on_input(self: &Arc<Self>, peer: PublicKey, session: SessionId, event: Event) -> bool {
         let mut state = self.lock_state();
-        let before = state.gate.grant_holder();
-        let left = match state
-            .gate
-            .decide(&self.store, peer, session, event, Instant::now())
-        {
+        let mut before = state.gate.grant_holder();
+        let now = Instant::now();
+        let left = match state.gate.decide(&self.store, peer, session, event, now) {
             Decision::Inject(event) => {
                 if let Err(error) = state.injector.inject(event) {
                     eprintln!("could not inject input: {error}");
@@ -659,6 +831,19 @@ impl Receiver {
                 event == Event::Leave
             }
             Decision::Accept => false,
+            // The grant ran out, noticed by this event before the tick thread (D-58).
+            Decision::Refuse {
+                reason: Refusal::GrantExpired,
+                release_all: release,
+            } => {
+                if release {
+                    release_all(&mut state);
+                }
+                if self.grant_ran_out(&mut state, session, now) {
+                    before = None;
+                }
+                false
+            }
             Decision::Refuse {
                 release_all: true, ..
             } => {
@@ -672,6 +857,18 @@ impl Receiver {
                 ..
             } if matches!(event, Event::Enter { .. }) => {
                 queue(&state, session, Control::Locked);
+                false
+            }
+            // Crossing again while the user is asked to extend: the PC takes input back again.
+            Decision::Refuse {
+                reason: Refusal::NoGrant,
+                ..
+            } if matches!(event, Event::Enter { .. })
+                && state
+                    .extending
+                    .is_some_and(|waiting| waiting.session == session) =>
+            {
+                queue(&state, session, Control::Extending);
                 false
             }
             Decision::Refuse { .. } => false,
@@ -704,25 +901,7 @@ impl Receiver {
         let mut state = self.lock_state();
         let before = state.gate.grant_holder();
         let reply = match answer {
-            Some(duration) => {
-                match state
-                    .gate
-                    .grant(&self.store, peer, session, duration, Instant::now())
-                {
-                    Ok(release) => {
-                        if release {
-                            release_all(&mut state);
-                        }
-                        let seconds = duration
-                            .min(gremlan_trust::gate::MAX_GRANT)
-                            .as_secs()
-                            .clamp(1, u64::from(u32::MAX))
-                            as u32;
-                        Control::Granted { seconds }
-                    }
-                    Err(_) => Control::Ended,
-                }
-            }
+            Some(duration) => self.give_grant(&mut state, peer, session, duration, Instant::now()),
             None => Control::Ended,
         };
         self.after_change(&mut state, before);
@@ -754,6 +933,41 @@ impl Receiver {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+/// A fresh code for the extend question (D-58), 10 to 99. Made when the question is asked,
+/// after the PC's input was cut off, so the PC can't have typed it in advance. From the
+/// standard library's randomly keyed hasher: not for secrets, but unknowable to another machine.
+pub fn extend_code() -> u8 {
+    use std::hash::{BuildHasher, Hasher};
+
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    let since_epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    hasher.write_u128(since_epoch.as_nanos());
+    10 + (hasher.finish() % 90) as u8
+}
+
+/// The user's answer to the extend question: `<code>` extends by 1 hour, `<code> <minutes>` by
+/// that many (1 to `MAX_EXTEND_MINUTES`). Anything else is no, including a line that only
+/// starts or ends right: text the PC typed before the question would be part of the line.
+pub fn extend_answer(line: &str, code: u8) -> Option<Duration> {
+    let mut words = line.split_whitespace();
+    if words.next()? != code.to_string() {
+        return None;
+    }
+    let minutes = match words.next() {
+        None => 60,
+        Some(number) => number
+            .parse::<u64>()
+            .ok()
+            .filter(|minutes| (1..=MAX_EXTEND_MINUTES).contains(minutes))?,
+    };
+    if words.next().is_some() {
+        return None;
+    }
+    Some(Duration::from_secs(minutes * 60))
 }
 
 fn lock_any<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

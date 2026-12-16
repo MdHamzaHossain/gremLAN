@@ -192,3 +192,21 @@ fn the_laptops_locked_notice_is_passed_on() {
     let said = feed(&mut messages, &store, &mut clipboard, vec![Control::Locked]);
     assert!(matches!(said[..], [FromLaptop::Locked]));
 }
+
+/// D-58: the laptop's `Extending` (take input back, its user may extend) and the `Granted` that
+/// follows a yes reach the PC's loop; a message only the PC sends is still refused.
+#[test]
+fn the_laptops_extending_and_new_grant_are_passed_on() {
+    let (laptop, store) = laptop_with(&[Capability::Input]);
+    let mut clipboard = Memory::default();
+    let mut messages = LaptopMessages::new(laptop);
+    let said = feed(
+        &mut messages,
+        &store,
+        &mut clipboard,
+        vec![Control::Extending, Control::Granted { seconds: 1800 }],
+    );
+    assert_eq!(said, [FromLaptop::Extending, FromLaptop::Granted(1800)]);
+    let request = Message::Control(Control::RequestInput).encode().unwrap();
+    assert!(messages.on_message(&request, &store, None).is_err());
+}

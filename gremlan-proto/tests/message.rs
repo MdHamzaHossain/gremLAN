@@ -258,3 +258,12 @@ fn locked_is_one_byte_and_strict() {
     assert_eq!(bytes, [0x4d]);
     assert!(Message::decode(&[0x4d, 0]).is_err());
 }
+
+/// D-58: `Extending` is one byte, type 0x4e; anything after it is refused.
+#[test]
+fn extending_is_one_byte_and_strict() {
+    round_trip(Message::Control(Control::Extending));
+    let bytes = Message::Control(Control::Extending).encode().unwrap();
+    assert_eq!(bytes, [0x4e]);
+    assert!(Message::decode(&[0x4e, 0]).is_err());
+}

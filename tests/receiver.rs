@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gremlan::controller::{self, Granted};
-use gremlan::receiver::{GrantPrompt, Indicator, Injector, LockState, Receiver};
+use gremlan::receiver::{self, GrantPrompt, Indicator, Injector, LockState, Receiver};
+use gremlan::settings::DEFAULT_EXTEND_WINDOW;
 use gremlan_clipboard::{Clipboard, Copied};
 use gremlan_proto::{Control, Edge, Event, Message, NoClipboard, State};
 use gremlan_trust::{Capabilities, Capability, DeviceKey, TrustStore};
@@ -53,11 +54,58 @@ impl Injector for Recorder {
     }
 }
 
-struct Answer(Option<Duration>, Arc<AtomicU32>);
+/// What the laptop's user answers when asked to extend a grant that ran out (D-58).
+#[derive(Debug, Clone, Copy)]
+enum Extend {
+    Yes(Duration),
+    No,
+    /// never answers: waits until the question is no longer wanted
+    Wait,
+}
+
+#[derive(Clone)]
+struct ExtendAnswers {
+    answer: Arc<Mutex<Extend>>,
+    asked: Arc<AtomicU32>,
+    withdrawn: Arc<AtomicU32>,
+}
+
+impl Default for ExtendAnswers {
+    fn default() -> Self {
+        Self {
+            answer: Arc::new(Mutex::new(Extend::No)),
+            asked: Arc::default(),
+            withdrawn: Arc::default(),
+        }
+    }
+}
+
+impl ExtendAnswers {
+    fn will(&self, answer: Extend) {
+        *self.answer.lock().unwrap() = answer;
+    }
+}
+
+struct Answer(Option<Duration>, Arc<AtomicU32>, ExtendAnswers);
 impl GrantPrompt for Answer {
     fn ask(&self, _device_name: &str) -> Option<Duration> {
         self.1.fetch_add(1, Ordering::SeqCst);
         self.0
+    }
+    fn ask_extend(&self, _device_name: &str, still_wanted: &dyn Fn() -> bool) -> Option<Duration> {
+        self.2.asked.fetch_add(1, Ordering::SeqCst);
+        let answer = *self.2.answer.lock().unwrap();
+        match answer {
+            Extend::Yes(duration) => Some(duration),
+            Extend::No => None,
+            Extend::Wait => {
+                while still_wanted() {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                self.2.withdrawn.fetch_add(1, Ordering::SeqCst);
+                None
+            }
+        }
     }
 }
 
@@ -110,16 +158,26 @@ impl Clipboard for FakeClipboard {
     }
 }
 
+#[allow(clippy::type_complexity)]
 #[derive(Clone, Default)]
-struct Shown(Arc<Mutex<Vec<Option<String>>>>);
+struct Shown(
+    Arc<Mutex<Vec<Option<String>>>>,
+    Arc<Mutex<Vec<(String, Duration)>>>,
+);
 impl Shown {
     fn last(&self) -> Option<Option<String>> {
         self.0.lock().unwrap().last().cloned()
+    }
+    fn warnings(&self) -> Vec<(String, Duration)> {
+        self.1.lock().unwrap().clone()
     }
 }
 impl Indicator for Shown {
     fn show(&mut self, controller: Option<&str>) {
         self.0.lock().unwrap().push(controller.map(str::to_owned));
+    }
+    fn warn(&mut self, controller: &str, left: Duration) {
+        self.1.lock().unwrap().push((controller.to_owned(), left));
     }
 }
 
@@ -131,6 +189,7 @@ struct Laptop {
     locked: Arc<AtomicBool>,
     shown: Shown,
     clipboard: FakeClipboard,
+    extend: ExtendAnswers,
 }
 
 struct Pc {
@@ -202,6 +261,27 @@ fn start_laptop_with(
     clipboard: FakeClipboard,
     clipboard_auto: bool,
 ) -> Laptop {
+    start_laptop_full(
+        key,
+        store,
+        answer,
+        edge_keys,
+        clipboard,
+        clipboard_auto,
+        DEFAULT_EXTEND_WINDOW,
+    )
+}
+
+fn start_laptop_full(
+    key: DeviceKey,
+    store: TrustStore,
+    answer: Option<Duration>,
+    edge_keys: Vec<u16>,
+    clipboard: FakeClipboard,
+    clipboard_auto: bool,
+    extend_window: Duration,
+) -> Laptop {
+    let extend = ExtendAnswers::default();
     let recorder = Recorder::default();
     let asked = Arc::new(AtomicU32::new(0));
     let locked = Arc::new(AtomicBool::new(false));
@@ -212,12 +292,13 @@ fn start_laptop_with(
             store,
             (1920, 1080),
             Box::new(recorder.clone()),
-            Box::new(Answer(answer, Arc::clone(&asked))),
+            Box::new(Answer(answer, Arc::clone(&asked), extend.clone())),
             Box::new(Lock(Arc::clone(&locked))),
             Box::new(shown.clone()),
         )
         .with_receive_timeout(Duration::from_millis(500))
         .with_refusal_pause(TEST_REFUSAL_PAUSE)
+        .with_extend_window(extend_window)
         .with_edge_keys(edge_keys)
         .with_clipboard(
             Box::new(clipboard.clone()),
@@ -237,6 +318,7 @@ fn start_laptop_with(
         locked,
         shown,
         clipboard,
+        extend,
     }
 }
 
@@ -379,6 +461,8 @@ fn locking_releases_keys_and_nothing_is_injected_while_locked() {
     assert_eq!(laptop.recorder.injected(), [KEY_A]);
 }
 
+/// D-58: at expiry input comes back to the laptop at once; the PC hears `Extending` (take input
+/// back), and after the user's "no", `Ended`.
 #[test]
 fn an_expired_grant_releases_keys_and_tells_the_pc() {
     let (laptop, pc) = setup(input_only(), Some(HOUR));
@@ -388,11 +472,13 @@ fn an_expired_grant_releases_keys_and_tells_the_pc() {
     wait_until("key", || laptop.recorder.injected() == [KEY_A]);
     laptop.receiver.tick(Instant::now() + HOUR);
     assert_eq!(laptop.recorder.releases(), 1);
+    assert_eq!(laptop.shown.last(), Some(None));
+    assert_eq!(next_control(&mut granted), Control::Extending);
     assert_eq!(next_control(&mut granted), Control::Ended);
+    assert_eq!(laptop.extend.asked.load(Ordering::SeqCst), 1);
     send_input(&mut granted, MOVE);
     settle();
     assert_eq!(laptop.recorder.injected(), [KEY_A]);
-    assert_eq!(laptop.shown.last(), Some(None));
 }
 
 /// Crossing back to the PC (`Leave`) gives up control for now, not the grant: the PC must be able
@@ -433,13 +519,9 @@ fn a_grant_expiring_after_leave_still_tells_the_pc() {
         Control::Granted { seconds: 3600 }
     );
     laptop.receiver.tick(Instant::now() + 2 * HOUR);
-    // Asked again after the expiry: `Ended` must come first, then the new answer.
-    send(&mut granted, Message::Control(Control::RequestInput));
+    // D-58: told at once, then `Ended` after the user's "no".
+    assert_eq!(next_control(&mut granted), Control::Extending);
     assert_eq!(next_control(&mut granted), Control::Ended);
-    assert_eq!(
-        next_control(&mut granted),
-        Control::Granted { seconds: 3600 }
-    );
 }
 
 /// What the PC's kill switch relies on (D-34): closing the connection ends the laptop's session
@@ -1083,4 +1165,213 @@ fn locking_while_controlled_tells_the_pc() {
         next_control(&mut granted),
         Control::Granted { .. }
     ));
+}
+
+// ---------------- a grant running out: warn, then ask to extend (D-57, D-58)
+
+#[test]
+fn the_user_is_warned_a_minute_before_the_grant_runs_out_and_only_once() {
+    let (laptop, pc) = setup(input_only(), Some(HOUR));
+    let _granted = connect(&laptop, &pc).unwrap();
+    let start = Instant::now();
+    laptop.receiver.tick(start + HOUR - Duration::from_secs(61));
+    assert!(laptop.shown.warnings().is_empty(), "warned too early");
+    laptop.receiver.tick(start + HOUR - Duration::from_secs(59));
+    laptop.receiver.tick(start + HOUR - Duration::from_secs(58));
+    let warnings = laptop.shown.warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].0, "PC");
+    assert!(warnings[0].1 <= Duration::from_secs(59), "{warnings:?}");
+
+    // a short grant is warned half way
+    let (laptop, pc) = setup(input_only(), Some(Duration::from_secs(60)));
+    let _granted = connect(&laptop, &pc).unwrap();
+    let start = Instant::now();
+    laptop.receiver.tick(start + Duration::from_secs(29));
+    assert!(laptop.shown.warnings().is_empty());
+    laptop.receiver.tick(start + Duration::from_secs(31));
+    assert_eq!(laptop.shown.warnings().len(), 1);
+}
+
+#[test]
+fn extending_gives_a_new_grant_and_the_pc_may_cross_again() {
+    let (laptop, pc) = setup(input_only(), Some(HOUR));
+    laptop
+        .extend
+        .will(Extend::Yes(Duration::from_secs(30 * 60)));
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, KEY_A);
+    wait_until("key", || laptop.recorder.injected() == [KEY_A]);
+    laptop.receiver.tick(Instant::now() + HOUR);
+    assert_eq!(next_control(&mut granted), Control::Extending);
+    assert_eq!(
+        next_control(&mut granted),
+        Control::Granted { seconds: 1800 }
+    );
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, MOVE);
+    wait_until("move after extending", || {
+        laptop.recorder.injected() == [KEY_A, MOVE]
+    });
+}
+
+/// The rule that makes the question safe: while it is up, the PC's input reaches nothing, so
+/// the PC can't type the answer; crossing again only bounces back.
+#[test]
+fn nothing_the_pc_sends_is_injected_while_the_user_is_asked() {
+    let (laptop, pc) = setup(input_only(), Some(HOUR));
+    laptop.extend.will(Extend::Wait);
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, KEY_A);
+    wait_until("key", || laptop.recorder.injected() == [KEY_A]);
+    laptop.receiver.tick(Instant::now() + HOUR);
+    assert_eq!(next_control(&mut granted), Control::Extending);
+    wait_until("asked", || laptop.extend.asked.load(Ordering::SeqCst) == 1);
+    send_input(&mut granted, KEY_A);
+    send_input(&mut granted, MOVE);
+    send_input(&mut granted, ENTER);
+    assert_eq!(next_control(&mut granted), Control::Extending);
+    send_input(&mut granted, KEY_A);
+    settle();
+    assert_eq!(laptop.recorder.injected(), [KEY_A]);
+    assert_eq!(laptop.shown.last(), Some(None));
+}
+
+#[test]
+fn no_answer_within_the_window_ends_control() {
+    let (laptop, pc) = setup(input_only(), Some(HOUR));
+    laptop.extend.will(Extend::Wait);
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    wait_until("entered", || laptop.shown.last() == Some(Some("PC".into())));
+    let ran_out = Instant::now() + HOUR;
+    laptop.receiver.tick(ran_out);
+    assert_eq!(next_control(&mut granted), Control::Extending);
+    laptop
+        .receiver
+        .tick(ran_out + DEFAULT_EXTEND_WINDOW - Duration::from_millis(100));
+    laptop.receiver.tick(ran_out + DEFAULT_EXTEND_WINDOW);
+    // `Ended` is the very next message: nothing came at the earlier tick
+    assert_eq!(next_control(&mut granted), Control::Ended);
+    wait_until("question withdrawn", || {
+        laptop.extend.withdrawn.load(Ordering::SeqCst) == 1
+    });
+}
+
+#[test]
+fn the_question_is_withdrawn_when_the_pc_disconnects() {
+    let (laptop, pc) = setup(input_only(), Some(HOUR));
+    laptop.extend.will(Extend::Wait);
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    wait_until("entered", || laptop.shown.last() == Some(Some("PC".into())));
+    laptop.receiver.tick(Instant::now() + HOUR);
+    assert_eq!(next_control(&mut granted), Control::Extending);
+    drop(granted);
+    wait_until("question withdrawn", || {
+        laptop.extend.withdrawn.load(Ordering::SeqCst) == 1
+    });
+}
+
+#[test]
+fn another_device_granted_while_asking_ends_the_first_ones_wait() {
+    let laptop_key = DeviceKey::generate().unwrap();
+    let first_pc = pc_pinning(&laptop_key);
+    let second_pc = pc_pinning(&laptop_key);
+    let mut store = TrustStore::new();
+    store
+        .pair(first_pc.key.public(), "PC", input_only())
+        .unwrap();
+    store
+        .pair(second_pc.key.public(), "other PC", input_only())
+        .unwrap();
+    let laptop = start_laptop(laptop_key, store, Some(HOUR));
+    laptop.extend.will(Extend::Wait);
+
+    let mut first = connect(&laptop, &first_pc).unwrap();
+    send_input(&mut first, ENTER);
+    wait_until("entered", || laptop.shown.last() == Some(Some("PC".into())));
+    laptop.receiver.tick(Instant::now() + HOUR);
+    assert_eq!(next_control(&mut first), Control::Extending);
+
+    let mut second = connect(&laptop, &second_pc).unwrap();
+    assert_eq!(next_control(&mut first), Control::Ended);
+    wait_until("question withdrawn", || {
+        laptop.extend.withdrawn.load(Ordering::SeqCst) == 1
+    });
+    send_input(&mut second, ENTER);
+    send_input(&mut second, KEY_A);
+    wait_until("second types", || laptop.recorder.injected() == [KEY_A]);
+}
+
+/// The tick thread runs every 100 ms; the PC's next event may notice the expiry first. It
+/// must ask too, not end control. (These test laptops run no tick thread.)
+#[test]
+fn an_expiry_noticed_by_the_next_event_asks_too() {
+    let (laptop, pc) = setup(input_only(), Some(Duration::from_millis(300)));
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    std::thread::sleep(Duration::from_millis(400));
+    send_input(&mut granted, KEY_A);
+    assert_eq!(next_control(&mut granted), Control::Extending);
+    assert_eq!(next_control(&mut granted), Control::Ended);
+    assert!(laptop.recorder.injected().is_empty());
+    assert_eq!(laptop.recorder.releases(), 1);
+}
+
+#[test]
+fn with_no_window_an_expired_grant_ends_at_once() {
+    let laptop_key = DeviceKey::generate().unwrap();
+    let pc = pc_pinning(&laptop_key);
+    let mut store = TrustStore::new();
+    store.pair(pc.key.public(), "PC", input_only()).unwrap();
+    let laptop = start_laptop_full(
+        laptop_key,
+        store,
+        Some(HOUR),
+        Vec::new(),
+        FakeClipboard::default(),
+        false,
+        Duration::ZERO,
+    );
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    laptop.receiver.tick(Instant::now() + HOUR);
+    assert_eq!(next_control(&mut granted), Control::Ended);
+    assert_eq!(laptop.extend.asked.load(Ordering::SeqCst), 0);
+}
+
+/// Only the code shown with the question extends; text the PC typed before it (a bare number,
+/// half a line) gives no. Hamza chose this over a dependency to clear the line (D-58).
+#[test]
+fn only_the_fresh_code_extends() {
+    let hour = Some(HOUR);
+    assert_eq!(receiver::extend_answer("47", 47), hour);
+    assert_eq!(receiver::extend_answer("  47  ", 47), hour);
+    assert_eq!(
+        receiver::extend_answer("47 30", 47),
+        Some(Duration::from_secs(30 * 60))
+    );
+    assert_eq!(
+        receiver::extend_answer("47 480", 47),
+        Some(Duration::from_secs(480 * 60))
+    );
+    for refused in [
+        "", "y", "yes", "480", "48", "447", "4747", "47 0", "47 481", "47 30 1", "47x", "47 -5",
+        "n",
+    ] {
+        assert_eq!(receiver::extend_answer(refused, 47), None, "{refused:?}");
+    }
+}
+
+#[test]
+fn extend_codes_are_two_digits_and_vary() {
+    let codes: std::collections::HashSet<u8> = (0..200).map(|_| receiver::extend_code()).collect();
+    assert!(
+        codes.iter().all(|code| (10..=99).contains(code)),
+        "{codes:?}"
+    );
+    assert!(codes.len() > 20, "too few different codes: {codes:?}");
 }

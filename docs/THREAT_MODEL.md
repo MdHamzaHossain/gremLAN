@@ -84,7 +84,11 @@ These are requirements for task 4, each with the finding that produced it.
    sent `Enter` in this session, and sets "controlled by <device>" then; `Leave`, `ReleaseAll`,
    expiry and disconnect clear it. The visible indicator reads this state (F3, F8).
 4. **The receiver has its own clock.** Grant expiry fires from a local timer, not only when a
-   message arrives, and releases every held key (F6).
+   message arrives, and releases every held key (F6). The laptop's user is warned a minute
+   before. At expiry input stops at once; the user may extend the grant within the extend
+   window (D-58, `extend-window`, default 30 s), but only from the laptop: the PC's input is
+   refused while asking, and the answer is a code shown only then, so text the PC typed into
+   the terminal earlier can't answer it.
 5. **Frames are bounded.** Each frame has a length limit well under Noise's 65,535 bytes, and the
    receiver limits events per second (F7).
 6. **Pairing code:** derived from the Noise handshake hash (so a device in the middle gets a
@@ -119,6 +123,15 @@ breaks caught (pin check off, frame check off, channel continuing after a failur
 - `Leave` gives up control for now but keeps the grant; `Ended` is sent whenever the grant
   itself ends, including while the PC is back on its own screen (found on the first real run,
   2 tests in `tests/receiver.rs`).
+- Extending a grant that ran out (D-57, D-58): the PC is told `Extending` and takes input
+  back; nothing it sends is injected while the laptop's user is asked
+  (`nothing_the_pc_sends_is_injected_while_the_user_is_asked`); only the fresh 2-digit code
+  extends (`only_the_fresh_code_extends`); no answer within the window, the PC disconnecting, or
+  another device being granted ends the question (`no_answer_within_the_window_ends_control`,
+  `the_question_is_withdrawn_when_the_pc_disconnects`,
+  `another_device_granted_while_asking_ends_the_first_ones_wait`). **Limit:** a PC that left
+  the right code on the terminal line by luck (1 in 90) would still need the user to press
+  Enter on it.
 - Kill switch (D-34, PC): left Ctrl+Alt+Shift+K by default, physical keys only (injected events
   are ignored like all others). Checked before the hotkey; brings input back, sends `ReleaseAll`
   and `Leave`, then the PC closes the connection, which ends the laptop's session and drops its

@@ -35,6 +35,8 @@ Usage:
   gremlan settings clipboard-ignore <a.exe, b.exe> programs whose copies never leave
   gremlan settings share <folder>|none            the one folder paired devices may use, as
                                                    each was allowed at pairing
+  gremlan settings extend-window <seconds>|off     after control by another machine runs out,
+                                                   how long you may extend it (default 30)
   (record: press the keys and let go; Windows only. Keys look like leftctrl+leftshift.)
 
 --edge and --hotkey change the setting for one run only. While gremlan control runs, type
@@ -296,6 +298,11 @@ fn settings_command(args: &[String]) -> Result<(), String> {
             settings::save(&dir, &current)?;
             println!("Saved. It takes effect when gremlan receive or control next starts.");
         }
+        [name, seconds] if name == "extend-window" => {
+            current.extend_window = settings::parse_extend_window(seconds)?;
+            settings::save(&dir, &current)?;
+            println!("Saved. It takes effect when gremlan receive next starts.");
+        }
         [name, apps @ ..] if name == "clipboard-ignore" => {
             current.clipboard_ignore = settings::parse_apps(&apps.join(" "))?;
             settings::save(&dir, &current)?;
@@ -358,6 +365,10 @@ fn settings_command(args: &[String]) -> Result<(), String> {
     println!(
         "  share = {}  (the folder paired devices may use, as each was allowed)",
         settings::share_text(&current.share)
+    );
+    println!(
+        "  extend-window = {}  (seconds to extend control that ran out; 0 never asks)",
+        current.extend_window.as_secs()
     );
     Ok(())
 }
@@ -454,7 +465,7 @@ fn receive(args: &[String]) -> Result<(), String> {
     use std::path::PathBuf;
 
     use gremlan::desktop::{self, LockWatcher};
-    use gremlan::receiver::{GrantPrompt, Indicator, Injector, LockState, Receiver};
+    use gremlan::receiver::{self, GrantPrompt, Indicator, Injector, LockState, Receiver};
     use gremlan_proto::Event;
     use input_injection::UinputDevice;
 
@@ -485,6 +496,11 @@ fn receive(args: &[String]) -> Result<(), String> {
 
     impl Terminal {
         fn ask(&self, question: &str) -> Option<String> {
+            self.ask_while(question, &|| true)
+        }
+
+        /// Ask, and stop waiting (no answer) once `still_wanted` turns false.
+        fn ask_while(&self, question: &str, still_wanted: &dyn Fn() -> bool) -> Option<String> {
             let (tx, rx) = mpsc::channel();
             *self.answer.lock().unwrap_or_else(|p| p.into_inner()) = Some(tx);
             if self.closed.load(Ordering::SeqCst) {
@@ -492,7 +508,17 @@ fn receive(args: &[String]) -> Result<(), String> {
             }
             print!("{question}");
             let _ = std::io::stdout().flush();
-            let answer = rx.recv().ok();
+            let answer = loop {
+                match rx.recv_timeout(Duration::from_millis(200)) {
+                    Ok(line) => break Some(line),
+                    Err(mpsc::RecvTimeoutError::Timeout) if still_wanted() => {}
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        println!("\n(no longer asked)");
+                        break None;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break None,
+                }
+            };
             self.answer.lock().unwrap_or_else(|p| p.into_inner()).take();
             answer
         }
@@ -574,6 +600,32 @@ fn receive(args: &[String]) -> Result<(), String> {
             };
             Some(Duration::from_secs(minutes * 60))
         }
+
+        /// D-58: the PC's input is refused now, but it may have left text on this line before.
+        /// A code made only now is the answer, so that text can't extend control (Hamza's
+        /// choice, over a dependency to clear the line).
+        fn ask_extend(
+            &self,
+            device_name: &str,
+            still_wanted: &dyn Fn() -> bool,
+        ) -> Option<Duration> {
+            let _one_at_a_time = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            if !still_wanted() {
+                return None;
+            }
+            let code = receiver::extend_code();
+            println!();
+            let answer = self.1.ask_while(
+                &format!(
+                    "Control by \"{device_name}\" ran out; input is yours again.\n\
+                     To extend it, type {code} (1 hour) or {code} and minutes, e.g. `{code} 30` \
+                     (max {}). Anything else: no. ",
+                    receiver::MAX_EXTEND_MINUTES
+                ),
+                still_wanted,
+            )?;
+            receiver::extend_answer(&answer, code)
+        }
     }
 
     struct Shown(u32);
@@ -589,8 +641,27 @@ fn receive(args: &[String]) -> Result<(), String> {
                     "Input is yours again.".to_owned(),
                 ),
             };
+            self.tell(&summary, &body);
+        }
+
+        fn warn(&mut self, controller: &str, left: Duration) {
+            let seconds = (left.as_millis() + 500) / 1000;
+            let left = if seconds >= 60 {
+                "1 minute".to_owned()
+            } else {
+                format!("{seconds} seconds")
+            };
+            self.tell(
+                &format!("Control by {controller} ends in {left}"),
+                "You'll be asked in gremlan's terminal then whether to extend it.",
+            );
+        }
+    }
+
+    impl Shown {
+        fn tell(&mut self, summary: &str, body: &str) {
             println!("{summary}");
-            match desktop::notify(&summary, &body, self.0) {
+            match desktop::notify(summary, body, self.0) {
                 Ok(id) => self.0 = id,
                 Err(error) => eprintln!("(notification failed: {error})"),
             }
@@ -628,6 +699,7 @@ fn receive(args: &[String]) -> Result<(), String> {
         Box::new(Shown(0)),
     )
     .with_edge_keys(edge.clone())
+    .with_extend_window(saved.extend_window)
     .with_folder(start_folder(&dir, &saved));
     if let Some(clipboard) = clipboard {
         receiver = receiver.with_clipboard(
@@ -831,6 +903,8 @@ fn control(args: &[String]) -> Result<(), String> {
     let ended = Arc::new(AtomicBool::new(false));
     // Set by the reader when the laptop says it is locked; the loop takes input back (D-55).
     let laptop_locked = Arc::new(AtomicBool::new(false));
+    // Set by the reader when the grant ran out and the laptop's user may extend it (D-58).
+    let laptop_extending = Arc::new(AtomicBool::new(false));
     // What last crossed either way, shared by the reader (laptop text) and the sender (D-47).
     let last_shared_out = gremlan_clipboard::LastShared::default();
     let last_shared = last_shared_out.clone();
@@ -841,6 +915,7 @@ fn control(args: &[String]) -> Result<(), String> {
     std::thread::spawn({
         let ended = Arc::clone(&ended);
         let laptop_locked = Arc::clone(&laptop_locked);
+        let laptop_extending = Arc::clone(&laptop_extending);
         let store = store.clone();
         let name = laptop_name.clone();
         move || {
@@ -850,6 +925,11 @@ fn control(args: &[String]) -> Result<(), String> {
                 match messages.on_message(&bytes, &store, Some(&mut clipboard)) {
                     Ok(FromLaptop::Ended) => break,
                     Ok(FromLaptop::Locked) => laptop_locked.store(true, Ordering::SeqCst),
+                    Ok(FromLaptop::Extending) => laptop_extending.store(true, Ordering::SeqCst),
+                    Ok(FromLaptop::Granted(seconds)) => println!(
+                        "{name} extended control by {} min; cross to it again.",
+                        (seconds / 60).max(1)
+                    ),
                     Ok(FromLaptop::Clipboard(n)) => println!("Clipboard from {name}: {n} bytes"),
                     Ok(FromLaptop::Refused(reason)) => {
                         println!("Clipboard from {name} not used: {}", describe(reason))
@@ -929,6 +1009,13 @@ fn control(args: &[String]) -> Result<(), String> {
         if laptop_locked.swap(false, Ordering::SeqCst) {
             capture.release();
             println!("{laptop_name} is locked; input is back here. Unlock it to cross again.");
+        }
+        if laptop_extending.swap(false, Ordering::SeqCst) {
+            capture.release();
+            println!(
+                "{laptop_name}'s time ran out; input is back here. Waiting for someone at \
+                 {laptop_name} to extend it..."
+            );
         }
         if capture.kill_switch_pressed() {
             // The hook queued ReleaseAll and Leave (if input was on the laptop): send them, then

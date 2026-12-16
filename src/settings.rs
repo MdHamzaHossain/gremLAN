@@ -11,6 +11,7 @@
 //! clipboard = manual                   # or auto: share on crossing
 //! clipboard-shortcut = leftctrl+leftalt+leftshift+c
 //! clipboard-ignore = keepass.exe, keepassxc.exe
+//! extend-window = 30                   # seconds to extend a grant that ran out; 0 = off
 //! ```
 //!
 //! Keys are physical keys, named as in Linux's input codes (`leftctrl`, `a`, `f5`), or `key<n>`
@@ -21,6 +22,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use gremlan_proto::{KEY_CODES, MAX_EDGE_KEYS};
 
@@ -45,6 +47,12 @@ pub const DEFAULT_CLIPBOARD_IGNORE: [&str; 4] = [
     "bitwarden.exe",
 ];
 
+/// How long, after a grant runs out, this machine's user may extend it (D-58, Hamza's default).
+pub const DEFAULT_EXTEND_WINDOW: Duration = Duration::from_secs(30);
+
+/// Longest extend window: the PC waits, connected, all that time.
+pub const MAX_EXTEND_WINDOW: Duration = Duration::from_secs(300);
+
 /// Most apps in the ignore list, and the longest name.
 const MAX_IGNORED_APPS: usize = 32;
 const MAX_APP_NAME: usize = 260;
@@ -68,6 +76,9 @@ pub struct Settings {
     pub clipboard_ignore: Vec<String>,
     /// the one folder this machine shares (D-44); `None` shares nothing
     pub share: Option<PathBuf>,
+    /// after a grant to control this machine runs out, how long its user may extend it (D-58);
+    /// zero never asks
+    pub extend_window: Duration,
 }
 
 impl Default for Settings {
@@ -80,6 +91,7 @@ impl Default for Settings {
             clipboard_shortcut: DEFAULT_CLIPBOARD_SHORTCUT.to_vec(),
             clipboard_ignore: DEFAULT_CLIPBOARD_IGNORE.map(String::from).to_vec(),
             share: None,
+            extend_window: DEFAULT_EXTEND_WINDOW,
         }
     }
 }
@@ -117,6 +129,9 @@ impl Settings {
                 }
                 "clipboard-ignore" => settings.clipboard_ignore = parse_apps(value).map_err(at)?,
                 "share" => settings.share = parse_share(value).map_err(at)?,
+                "extend-window" => {
+                    settings.extend_window = parse_extend_window(value).map_err(at)?
+                }
                 other => return Err(at(format!("unknown setting `{other}`"))),
             }
         }
@@ -157,14 +172,19 @@ impl Settings {
              \n\
              # The one folder paired devices may use, by the access each was given; none shares\n\
              # nothing.\n\
-             share = {}\n",
+             share = {}\n\
+             \n\
+             # Seconds this machine's user has to extend control by another machine after it\n\
+             # runs out (input comes back here at once); 0 never asks.\n\
+             extend-window = {}\n",
             edge_text(&self.edge),
             key_names(&self.hotkey),
             key_names(&self.kill_switch),
             if self.clipboard_auto { "auto" } else { "manual" },
             key_names(&self.clipboard_shortcut),
             self.clipboard_ignore.join(", "),
-            share_text(&self.share)
+            share_text(&self.share),
+            self.extend_window.as_secs()
         )
     }
 }
@@ -194,6 +214,25 @@ pub fn parse_share(text: &str) -> Result<Option<PathBuf>, String> {
         return Err(format!("give the shared folder's full path, not `{text}`"));
     }
     Ok(Some(path))
+}
+
+/// The `extend-window` setting: whole seconds, 0 (or `off`) to `MAX_EXTEND_WINDOW`.
+pub fn parse_extend_window(text: &str) -> Result<Duration, String> {
+    let text = text.trim();
+    let seconds = if text.eq_ignore_ascii_case("off") {
+        0
+    } else {
+        text.parse::<u64>()
+            .map_err(|_| format!("extend-window is a number of seconds (or off), not `{text}`"))?
+    };
+    let window = Duration::from_secs(seconds);
+    if window > MAX_EXTEND_WINDOW {
+        return Err(format!(
+            "extend-window is at most {} seconds",
+            MAX_EXTEND_WINDOW.as_secs()
+        ));
+    }
+    Ok(window)
 }
 
 pub fn settings_path(dir: &Path) -> PathBuf {

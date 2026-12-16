@@ -104,6 +104,10 @@ pub enum FromLaptop {
     Ended,
     /// the laptop is locked: take input back here; control may resume after it unlocks (D-55)
     Locked,
+    /// the grant ran out: take input back here; the laptop's user may extend it (D-58)
+    Extending,
+    /// the laptop's user extended control, for this many seconds: the PC may cross again
+    Granted(u32),
     /// laptop text was written to the PC's clipboard (bytes)
     Clipboard(usize),
     /// laptop text arrived and was not used, and why
@@ -150,6 +154,8 @@ impl LaptopMessages {
         Ok(match control {
             Control::Ended => FromLaptop::Ended,
             Control::Locked => FromLaptop::Locked,
+            Control::Extending => FromLaptop::Extending,
+            Control::Granted { seconds } => FromLaptop::Granted(seconds),
             Control::ClipboardStart { length } => {
                 self.incoming.start(length)?;
                 FromLaptop::Nothing
