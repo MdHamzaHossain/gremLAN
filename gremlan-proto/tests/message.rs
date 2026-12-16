@@ -249,3 +249,12 @@ fn clipboard_sizes_outside_the_limits_and_unknown_reasons_are_refused() {
         assert!(Message::decode(&[0x4b, reason]).is_err(), "{reason}");
     }
 }
+
+/// D-55: `Locked` is one byte, type 0x4d; anything after it is refused.
+#[test]
+fn locked_is_one_byte_and_strict() {
+    round_trip(Message::Control(Control::Locked));
+    let bytes = Message::Control(Control::Locked).encode().unwrap();
+    assert_eq!(bytes, [0x4d]);
+    assert!(Message::decode(&[0x4d, 0]).is_err());
+}

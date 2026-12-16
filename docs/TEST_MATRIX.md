@@ -21,8 +21,10 @@ their results up to that date; its "not yet tried" cells won't be run. v1 is tes
 | Input: keyboard, letters and modifiers | tested 2026-12-15: worked (Hamza; which keys not noted) | not yet tried | layouts not checked |
 | Input: edge crossing and hotkey | tested 2026-12-15 (after `ff4aab2`): cross, return by edge, cross again; hotkey returns input and keeps the connection (Hamza) | not yet tried | first run: return ended the session, fixed in `ff4aab2` |
 | Input: kill switch (Ctrl+Alt+Shift+K) ends control and disconnects | tested 2026-12-15 (`0898756`): control ends, `gremlan control` exits, reconnecting asks "allow?" again (Hamza) | — | pressing it with the pointer on the PC not separately noted |
-| Input: edge needs held keys (`gremlan settings edge`), each side its own | not yet tried | not yet tried | unit and local-TCP tests only |
+| Input: edge needs held keys (`gremlan settings edge`), each side its own | tested 2026-12-16 (Hamza: works) | tested 2026-12-16 (Hamza: works) | |
 | Input: expired grant stops input | not yet tried | not yet tried | |
+| Input: laptop locked: nothing injected | tested 2026-12-16 (Hamza: crossed, could use nothing) | tested 2026-12-16 | before D-55 the PC kept input until the hotkey or held Ctrl |
+| Input: laptop locked: PC takes input back and says so (D-55) | not yet tried | not yet tried | cross to the locked laptop, and lock it while controlling; the grant stays after unlock |
 | Pairing and pinned keys | tested 2026-12-15: same code on both screens; each saved the other's key; T490s allows the PC input, the PC allows the T490s nothing; both lists `0600`/owner-only | not yet tried | port 4250: Fedora's FedoraWorkstation zone allows TCP 1025-65535 |
 | Capability refused by receiver | tested 2026-12-16: the PC (no folder access given to the laptop) refused ls, download, upload, mkdir and delete as not allowed (self-test program); earlier: a clipboard-only device refused control | not yet tried | the laptop refusing a read-only PC's change is untried |
 | Clipboard portal on the laptop (probe, not gremLAN itself) | tested 2026-12-16, GNOME 50.6: RemoteDesktop v2 session with no devices (`types 0`) + Clipboard v1; after Hamza allowed the dialog: read (32 bytes), write (pasted "gremLAN portal probe"), new copy noticed (`SelectionOwnerChanged`, not owner) | — | probe removed afterwards |
@@ -30,7 +32,7 @@ their results up to that date; its "not yet tried" cells won't be run. v1 is tes
 | Clipboard `send` on the laptop | tested 2026-12-16 after the fix in `09e94a2` (failed before: os error 11, non-blocking pipe) | — | |
 | Clipboard auto mode (sent on crossing, both ways) | tested 2026-12-16 (`clipboard = auto` on both) | tested 2026-12-16 | |
 | Secret-marked copy refused on the PC (shortcut prints "Clipboard not sent") | tested 2026-12-16 with a test program setting the Windows mark | n/a | |
-| KeePassXC copy refused on the laptop (KDE password hint) | n/a | not yet tried | |
+| KeePassXC copy refused on the laptop (KDE password hint) | n/a | tested 2026-12-16 (Hamza: passwords were refused) | |
 | Clipboard permission kept across restarts | failing 2026-12-16, by design of GNOME 50: the dialog returns every start even with "remember" ticked; registering an app ID didn't help. xdg-desktop-portal-gnome 50.0 saves a session only with devices or screen-cast streams | — | known limit, README |
 | PC clipboard backend (read, write, secret marks incl. unreadable ones, size cap) | tested 2026-12-16 on the PC, again after the review fixes: `cargo test -p gremlan-clipboard --test windows -- --ignored` | n/a | |
 | Clipboard portal after the review fixes (`2306539`, D-43 `69cbb92`) | — | tested 2026-12-16 (receive restarted on the new binary; auto mode and secret test) | |

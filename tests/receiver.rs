@@ -1043,3 +1043,44 @@ fn after_a_no_the_device_is_not_asked_again_for_a_while() {
     );
     assert_eq!(gremlan::receiver::REFUSAL_PAUSE, Duration::from_secs(60));
 }
+
+/// D-55 (Hamza, 2026-12-16): crossing to a locked laptop used to swallow the PC's input until
+/// the hotkey. The laptop now answers `Locked`, so the PC takes input back; the grant stays.
+#[test]
+fn crossing_to_a_locked_laptop_tells_the_pc_and_injects_nothing() {
+    let (laptop, pc) = setup(input_only(), Some(HOUR));
+    let mut granted = connect(&laptop, &pc).unwrap();
+    laptop.locked.store(true, Ordering::SeqCst);
+    laptop.receiver.tick(Instant::now());
+    send_input(&mut granted, ENTER);
+    assert_eq!(next_control(&mut granted), Control::Locked);
+    send_input(&mut granted, MOVE);
+    settle();
+    assert!(laptop.recorder.injected().is_empty());
+    // unlocked: the same grant works again
+    laptop.locked.store(false, Ordering::SeqCst);
+    laptop.receiver.tick(Instant::now());
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, KEY_A);
+    wait_until("key after unlock", || laptop.recorder.injected() == [KEY_A]);
+}
+
+/// D-55: locking while the PC is in control tells the PC at once, too.
+#[test]
+fn locking_while_controlled_tells_the_pc() {
+    let (laptop, pc) = setup(input_only(), Some(HOUR));
+    let mut granted = connect(&laptop, &pc).unwrap();
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, KEY_A);
+    wait_until("key", || laptop.recorder.injected() == [KEY_A]);
+    laptop.locked.store(true, Ordering::SeqCst);
+    laptop.receiver.tick(Instant::now());
+    assert_eq!(next_control(&mut granted), Control::Locked);
+    // once only: the next tick says nothing more
+    laptop.receiver.tick(Instant::now());
+    send(&mut granted, Message::Control(Control::RequestInput));
+    assert!(matches!(
+        next_control(&mut granted),
+        Control::Granted { .. }
+    ));
+}

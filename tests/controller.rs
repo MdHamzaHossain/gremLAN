@@ -182,3 +182,13 @@ fn auto_mode_sends_the_pcs_clipboard_only_when_it_is_new() {
         Ok(gremlan_clipboard::pieces("from the laptop"))
     );
 }
+
+/// D-55: the laptop's `Locked` reaches the PC's loop, which takes input back.
+#[test]
+fn the_laptops_locked_notice_is_passed_on() {
+    let (laptop, store) = laptop_with(&[Capability::Input]);
+    let mut clipboard = Memory::default();
+    let mut messages = LaptopMessages::new(laptop);
+    let said = feed(&mut messages, &store, &mut clipboard, vec![Control::Locked]);
+    assert!(matches!(said[..], [FromLaptop::Locked]));
+}

@@ -26,7 +26,7 @@ and every security rule has been broken on purpose once to see a test fail.
 | Each machine chooses its own edges: cross on touch, or only while chosen keys are held; hotkey changeable (`gremlan settings`) | Built, unit-tested; not yet run between machines |
 | Pairing by a 6-digit code compared on both screens; device keys pinned | Built; tested PC <-> T490s |
 | Per-device permissions (input, clipboard each way, shared folder read or modify, each separate) and a time-limited input grant | Built, tested |
-| "Controlled by <device>" shown on the laptop; no input while it is locked | Built; lock state and notification checked on the T490s |
+| "Controlled by <device>" shown on the laptop; no input while it is locked, and the PC takes input back when it is | Built; nothing injected while locked tested on the T490s (Hamza); the take-back (D-55) not yet tried |
 | Shared clipboard (text, manual hotkey, automatic opt-in that sends only a new copy) | Works PC <-> laptop (shortcut both ways, `send`/`get`, auto mode; a secret-marked copy refused on the PC). On GNOME the laptop asks permission each time `receive` starts |
 | One shared folder per machine: browse, download, and (with modify) upload, replace, make folders, delete; changes logged with version numbers | Built; list, download, upload (to a new nested path too), replace, nested folders, delete, cancel, whole folders, Bangla and emoji names, the longest names and paths, and refusal without access tested PC -> T490s (about 11 MB/s); the laptop using the PC's folder not yet tried |
 | Connect by IP address (gremlan has no discovery in v1, so this is the only way) | Built; every real run used it, PC -> T490s |

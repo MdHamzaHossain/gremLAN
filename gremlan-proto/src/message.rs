@@ -43,6 +43,7 @@ const TYPE_CLIPBOARD_DATA: u8 = 0x49;
 const TYPE_CLIPBOARD_REQUEST: u8 = 0x4a;
 const TYPE_NO_CLIPBOARD: u8 = 0x4b;
 const TYPE_OPEN_FOLDER: u8 = 0x4c;
+const TYPE_LOCKED: u8 = 0x4d;
 
 /// The first control type byte; everything below is an input event.
 const FIRST_CONTROL_TYPE: u8 = TYPE_HELLO;
@@ -89,6 +90,9 @@ pub enum Control {
     /// `yours` = I will browse your folder; otherwise you will browse mine. After it, only
     /// `FolderMessage`s are used on that connection.
     OpenFolder { yours: bool },
+    /// receiver to controller (D-55): this machine is locked, so input is refused; take it
+    /// back. The grant stays: after the user unlocks, the controller may cross again.
+    Locked,
 }
 
 /// Why no clipboard text was sent.
@@ -162,6 +166,7 @@ impl Message {
                         out.push(TYPE_NO_CLIPBOARD);
                         out.push(*reason as u8);
                     }
+                    Control::Locked => out.push(TYPE_LOCKED),
                     Control::OpenFolder { yours } => {
                         out.push(TYPE_OPEN_FOLDER);
                         out.push(u8::from(*yours));
@@ -294,6 +299,10 @@ impl Message {
                     },
                 }
             }
+            TYPE_LOCKED => {
+                exact(1)?;
+                Control::Locked
+            }
             other => return Err(ProtocolError::UnknownEventType(other)),
         };
         control.validate()?;
@@ -368,7 +377,8 @@ impl Control {
             | Control::KeepAlive
             | Control::ClipboardRequest
             | Control::NoClipboard { .. }
-            | Control::OpenFolder { .. } => {}
+            | Control::OpenFolder { .. }
+            | Control::Locked => {}
         }
         Ok(())
     }

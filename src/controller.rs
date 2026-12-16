@@ -102,6 +102,8 @@ pub fn request_control(
 pub enum FromLaptop {
     /// control is over
     Ended,
+    /// the laptop is locked: take input back here; control may resume after it unlocks (D-55)
+    Locked,
     /// laptop text was written to the PC's clipboard (bytes)
     Clipboard(usize),
     /// laptop text arrived and was not used, and why
@@ -147,6 +149,7 @@ impl LaptopMessages {
         };
         Ok(match control {
             Control::Ended => FromLaptop::Ended,
+            Control::Locked => FromLaptop::Locked,
             Control::ClipboardStart { length } => {
                 self.incoming.start(length)?;
                 FromLaptop::Nothing

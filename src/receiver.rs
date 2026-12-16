@@ -38,7 +38,7 @@ use gremlan_files::{Access, AskError, Asker, Host};
 use gremlan_proto::{Control, Event, Message, NoClipboard};
 use gremlan_trust::{
     Capability, Channel, ChannelReader, ChannelWriter, Decision, DeviceKey, InputGate, PublicKey,
-    SessionId, TrustStore,
+    Refusal, SessionId, TrustStore,
 };
 
 /// How long the handshake may take before the connection is dropped (a peer that connects and
@@ -368,7 +368,14 @@ impl Receiver {
         let mut state = self.lock_state();
         let before = state.gate.grant_holder();
         let mut release = state.gate.tick(now);
-        release |= state.gate.set_locked(locked);
+        let newly_locked = state.gate.set_locked(locked);
+        if newly_locked {
+            // Locked while controlled: the PC takes input back at once (D-55).
+            if let Some(session) = state.gate.grant_holder() {
+                queue(&state, session, Control::Locked);
+            }
+        }
+        release |= newly_locked;
         if release {
             release_all(&mut state);
         }
@@ -656,6 +663,15 @@ impl Receiver {
                 release_all: true, ..
             } => {
                 release_all(&mut state);
+                false
+            }
+            // Crossing to this machine while it is locked: tell the PC, which takes input back
+            // instead of swallowing it (D-55). Once per crossing: only `Enter` is answered.
+            Decision::Refuse {
+                reason: Refusal::Locked,
+                ..
+            } if matches!(event, Event::Enter { .. }) => {
+                queue(&state, session, Control::Locked);
                 false
             }
             Decision::Refuse { .. } => false,

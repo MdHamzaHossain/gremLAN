@@ -829,6 +829,8 @@ fn control(args: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
 
     let ended = Arc::new(AtomicBool::new(false));
+    // Set by the reader when the laptop says it is locked; the loop takes input back (D-55).
+    let laptop_locked = Arc::new(AtomicBool::new(false));
     // What last crossed either way, shared by the reader (laptop text) and the sender (D-47).
     let last_shared_out = gremlan_clipboard::LastShared::default();
     let last_shared = last_shared_out.clone();
@@ -838,6 +840,7 @@ fn control(args: &[String]) -> Result<(), String> {
     let mut writer = granted.writer;
     std::thread::spawn({
         let ended = Arc::clone(&ended);
+        let laptop_locked = Arc::clone(&laptop_locked);
         let store = store.clone();
         let name = laptop_name.clone();
         move || {
@@ -846,6 +849,7 @@ fn control(args: &[String]) -> Result<(), String> {
             while let Ok(bytes) = reader.receive() {
                 match messages.on_message(&bytes, &store, Some(&mut clipboard)) {
                     Ok(FromLaptop::Ended) => break,
+                    Ok(FromLaptop::Locked) => laptop_locked.store(true, Ordering::SeqCst),
                     Ok(FromLaptop::Clipboard(n)) => println!("Clipboard from {name}: {n} bytes"),
                     Ok(FromLaptop::Refused(reason)) => {
                         println!("Clipboard from {name} not used: {}", describe(reason))
@@ -921,6 +925,10 @@ fn control(args: &[String]) -> Result<(), String> {
     let reason = loop {
         if ended.load(Ordering::SeqCst) {
             break "the laptop ended control (grant over, refused or disconnected)";
+        }
+        if laptop_locked.swap(false, Ordering::SeqCst) {
+            capture.release();
+            println!("{laptop_name} is locked; input is back here. Unlock it to cross again.");
         }
         if capture.kill_switch_pressed() {
             // The hook queued ReleaseAll and Leave (if input was on the laptop): send them, then
