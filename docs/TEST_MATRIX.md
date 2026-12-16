@@ -1,55 +1,57 @@
 # Test matrix
 
 Each cell is `tested` (with date), `failing` or `not yet tried`. A feature is done only when its
-cells have run on real machines. Updated 2026-12-15.
+cells have run on real machines. Updated 2026-12-16.
 
 Machines: PC = Windows 11 Pro. T490s = Fedora Workstation, GNOME on Wayland (192.168.1.13).
 Acer = Ubuntu, GNOME on Wayland (192.168.1.14). Desktop details came from Hamza; not yet re-checked by command.
-**The Acer left the test set on 2026-12-15** (being reinstalled with another OS). Its cells keep
-their results up to that date; its "not yet tried" cells won't be run. v1 is tested PC -> T490s.
+**The Acer left the test set on 2026-12-15** and was reinstalled. Its Ubuntu cells keep their
+results up to that date and won't be run again.
+**Kali = the same Acer laptop, now Kali Linux with GNOME (192.168.1.14).** It joined on 2026-12-16
+(D-56). Its column starts as not yet tried; SSH access is being set up.
 
-| Feature | PC -> T490s | PC -> Acer | Notes |
-|---|---|---|---|
-| Workspace unit tests (`scripts/test-linux.sh`) | tested 2026-12-15, 216/216 (after `0898756`) | tested 2026-12-15, 194/194 | Fedora 44 kernel 7.3.4; Ubuntu 26.04.1 kernel 7.0.0. Static musl binaries built on the PC |
-| uinput device created and classified (`inject_demo`) | tested 2026-12-15: ID_INPUT_MOUSE + KEYBOARD, removed on exit | tested 2026-12-15: same | before the fix both showed a `js0` joystick handler |
-| uinput cursor visibly moves (`inject_demo`) | tested 2026-12-15: square traced, seen by Hamza | not yet confirmed by a person | run over SSH; needs someone watching the screen |
-| Windows capture alone (`capture_print` example) | — | — | PC only: not yet tried by a person (hooks install and remove cleanly, 2026-12-15, run by Claude) |
-| Lock state read through logind `LockedHint` (zbus probe, static musl, over SSH) | tested 2026-12-15: false unlocked, true while locked | tested 2026-12-15: false unlocked; locked not yet tried | Reads the user's display session, so it works from SSH too |
-| Desktop notification from gremLAN (`desktop_probe`) | tested 2026-12-15: seen by Hamza | not yet tried | |
-| PC lock screen / UAC not captured (cross, Win+L, type; `capture_print` must print nothing) | — | — | PC only: not yet tried |
-| Input: mouse movement | tested 2026-12-15: worked (Hamza) | not yet tried | first real run, `gremlan control` -> `gremlan receive` |
-| Input: keyboard, letters and modifiers | tested 2026-12-15: worked (Hamza; which keys not noted) | not yet tried | layouts not checked |
-| Input: edge crossing and hotkey | tested 2026-12-15 (after `ff4aab2`): cross, return by edge, cross again; hotkey returns input and keeps the connection (Hamza) | not yet tried | first run: return ended the session, fixed in `ff4aab2` |
-| Input: kill switch (Ctrl+Alt+Shift+K) ends control and disconnects | tested 2026-12-15 (`0898756`): control ends, `gremlan control` exits, reconnecting asks "allow?" again (Hamza) | — | pressing it with the pointer on the PC not separately noted |
-| Input: edge needs held keys (`gremlan settings edge`), each side its own | tested 2026-12-16 (Hamza: works) | tested 2026-12-16 (Hamza: works) | |
-| Input: expired grant stops input | not yet tried | not yet tried | |
-| Input: laptop locked: nothing injected | tested 2026-12-16 (Hamza: crossed, could use nothing) | tested 2026-12-16 | before D-55 the PC kept input until the hotkey or held Ctrl |
-| Input: laptop locked: PC takes input back and says so (D-55) | not yet tried | not yet tried | cross to the locked laptop, and lock it while controlling; the grant stays after unlock |
-| Pairing and pinned keys | tested 2026-12-15: same code on both screens; each saved the other's key; T490s allows the PC input, the PC allows the T490s nothing; both lists `0600`/owner-only | not yet tried | port 4250: Fedora's FedoraWorkstation zone allows TCP 1025-65535 |
-| Capability refused by receiver | tested 2026-12-16: the PC (no folder access given to the laptop) refused ls, download, upload, mkdir and delete as not allowed (self-test program); earlier: a clipboard-only device refused control | not yet tried | the laptop refusing a read-only PC's change is untried |
-| Clipboard portal on the laptop (probe, not gremLAN itself) | tested 2026-12-16, GNOME 50.6: RemoteDesktop v2 session with no devices (`types 0`) + Clipboard v1; after Hamza allowed the dialog: read (32 bytes), write (pasted "gremLAN portal probe"), new copy noticed (`SelectionOwnerChanged`, not owner) | — | probe removed afterwards |
-| Clipboard text: shortcut both ways, `send`/`get` on the PC | tested 2026-12-16 PC -> T490s (re-paired with clipboard both ways, GNOME dialog allowed) | — | |
-| Clipboard `send` on the laptop | tested 2026-12-16 after the fix in `09e94a2` (failed before: os error 11, non-blocking pipe) | — | |
-| Clipboard auto mode (sent on crossing, both ways) | tested 2026-12-16 (`clipboard = auto` on both) | tested 2026-12-16 | |
-| Secret-marked copy refused on the PC (shortcut prints "Clipboard not sent") | tested 2026-12-16 with a test program setting the Windows mark | n/a | |
-| KeePassXC copy refused on the laptop (KDE password hint) | n/a | tested 2026-12-16 (Hamza: passwords were refused) | |
-| Clipboard permission kept across restarts | failing 2026-12-16, by design of GNOME 50: the dialog returns every start even with "remember" ticked; registering an app ID didn't help. xdg-desktop-portal-gnome 50.0 saves a session only with devices or screen-cast streams | — | known limit, README |
-| PC clipboard backend (read, write, secret marks incl. unreadable ones, size cap) | tested 2026-12-16 on the PC, again after the review fixes: `cargo test -p gremlan-clipboard --test windows -- --ignored` | n/a | |
-| Clipboard portal after the review fixes (`2306539`, D-43 `69cbb92`) | — | tested 2026-12-16 (receive restarted on the new binary; auto mode and secret test) | |
-| Shared folder: PC lists and downloads the laptop's (`ls`, `download`) | tested 2026-12-16 (Hamza) | tested 2026-12-16 (serving) | re-paired with folder access, `share` set on both |
-| Shared folder: PC makes a folder and uploads with modify; laptop's log shows it (version 1) | tested 2026-12-16 | tested 2026-12-16 (log: made folder, uploaded version 1) | |
-| Shared folder: `upload --replace` | tested 2026-12-16 | tested 2026-12-16 (log: replaced, version 2) | |
-| Shared folder: nested `mkdir nestTest/test/nest` (`4c67bfb`) | tested 2026-12-16 | tested 2026-12-16 (log: each folder made) | |
-| Shared folder: `upload <file> <new path>` like cp, then `--replace` there (D-48) | tested 2026-12-16 | tested 2026-12-16 (log: uploaded nestTest/test/nest/hehe.txt version 1, replaced version 2) | failed before D-48 (the path was taken as a folder only) |
-| Shared folder: delete | tested 2026-12-16 | tested 2026-12-16 (log: deleted nestTest/test/nest/hehe.txt) | |
-| Shared folder: laptop uses the PC's folder (from `gremlan receive`) | not yet tried | not yet tried | the PC gave the laptop no folder access at pairing; re-pair with `read` to try |
-| Shared folder: read-only device refused a change | not yet tried | not yet tried | |
-| Shared folder: device with no folder access refused everything (ls, download, upload, mkdir, delete) | tested 2026-12-16 (PC refused; Claude's self-test program, laptop side over an SSH tunnel) | tested 2026-12-16 (asked) | the PC's pairing gives the laptop no folder access |
-| Shared folder: Bangla and emoji names; a folder uploaded and downloaded whole | tested 2026-12-16 PC -> laptop (self-test program against Hamza's running `receive`: 4 files, byte-identical round trip) | tested 2026-12-16 (serving) | laptop -> PC waits for folder access |
-| Shared folder: longest names and paths (255-byte Bangla name, deep path); one byte more refused before sending | tested 2026-12-16 PC -> laptop (round trip intact; 256 bytes and a 1039-byte path refused on the PC) | tested 2026-12-16 (stored on ext4) | automated: a Windows path over 260 characters works |
-| Shared folder: `cancel` mid-transfer leaves nothing | tested 2026-12-16 PC -> laptop: cancelled `upload --replace` left the old file (same hash, no version 2), cancelled download left no file | tested 2026-12-16: no `.gremlan-` temp files | |
-| Shared folder speed over the LAN | tested 2026-12-16: 200 MB up 17.8 s, down 17.2 s (about 11 MB/s) | tested 2026-12-16 | loopback: 59 MB/s up, 83 MB/s down; the LAN link sets the pace |
-| Manual connect by IP | tested 2026-12-15 and after: every real run used `gremlan pair <ip>` and `gremlan control <ip>` (192.168.1.13); there is no discovery, so it is the only way to connect | tested (serving) | a blocked discovery can't matter: none exists in v1 |
+| Feature | PC -> T490s | PC -> Acer (Ubuntu, until 2026-12-15) | PC -> Kali | Notes |
+|---|---|---|---|---|
+| Workspace unit tests (`scripts/test-linux.sh`) | tested 2026-12-15, 216/216 (after `0898756`) | tested 2026-12-15, 194/194 | not yet tried | Fedora 44 kernel 7.3.4; Ubuntu 26.04.1 kernel 7.0.0. Static musl binaries built on the PC |
+| uinput device created and classified (`inject_demo`) | tested 2026-12-15: ID_INPUT_MOUSE + KEYBOARD, removed on exit | tested 2026-12-15: same | not yet tried | before the fix both showed a `js0` joystick handler |
+| uinput cursor visibly moves (`inject_demo`) | tested 2026-12-15: square traced, seen by Hamza | not yet confirmed by a person | not yet tried | run over SSH; needs someone watching the screen |
+| Windows capture alone (`capture_print` example) | — | — | — | PC only: not yet tried by a person (hooks install and remove cleanly, 2026-12-15, run by Claude) |
+| Lock state read through logind `LockedHint` (zbus probe, static musl, over SSH) | tested 2026-12-15: false unlocked, true while locked | tested 2026-12-15: false unlocked; locked not yet tried | not yet tried | Reads the user's display session, so it works from SSH too |
+| Desktop notification from gremLAN (`desktop_probe`) | tested 2026-12-15: seen by Hamza | not yet tried | not yet tried | |
+| PC lock screen / UAC not captured (cross, Win+L, type; `capture_print` must print nothing) | — | — | — | PC only: not yet tried |
+| Input: mouse movement | tested 2026-12-15: worked (Hamza) | not yet tried | not yet tried | first real run, `gremlan control` -> `gremlan receive` |
+| Input: keyboard, letters and modifiers | tested 2026-12-15: worked (Hamza; which keys not noted) | not yet tried | not yet tried | layouts not checked |
+| Input: edge crossing and hotkey | tested 2026-12-15 (after `ff4aab2`): cross, return by edge, cross again; hotkey returns input and keeps the connection (Hamza) | not yet tried | not yet tried | first run: return ended the session, fixed in `ff4aab2` |
+| Input: kill switch (Ctrl+Alt+Shift+K) ends control and disconnects | tested 2026-12-15 (`0898756`): control ends, `gremlan control` exits, reconnecting asks "allow?" again (Hamza) | — | not yet tried | pressing it with the pointer on the PC not separately noted |
+| Input: edge needs held keys (`gremlan settings edge`), each side its own | tested 2026-12-16 (Hamza: works) | tested 2026-12-16 (Hamza: works) | not yet tried | |
+| Input: expired grant stops input | not yet tried | not yet tried | not yet tried | |
+| Input: laptop locked: nothing injected | tested 2026-12-16 (Hamza: crossed, could use nothing) | tested 2026-12-16 | not yet tried | before D-55 the PC kept input until the hotkey or held Ctrl |
+| Input: laptop locked: PC takes input back and says so (D-55) | not yet tried | not yet tried | not yet tried | cross to the locked laptop, and lock it while controlling; the grant stays after unlock |
+| Pairing and pinned keys | tested 2026-12-15: same code on both screens; each saved the other's key; T490s allows the PC input, the PC allows the T490s nothing; both lists `0600`/owner-only | not yet tried | not yet tried | port 4250: Fedora's FedoraWorkstation zone allows TCP 1025-65535 |
+| Capability refused by receiver | tested 2026-12-16: the PC (no folder access given to the laptop) refused ls, download, upload, mkdir and delete as not allowed (self-test program); earlier: a clipboard-only device refused control | not yet tried | not yet tried | the laptop refusing a read-only PC's change is untried |
+| Clipboard portal on the laptop (probe, not gremLAN itself) | tested 2026-12-16, GNOME 50.6: RemoteDesktop v2 session with no devices (`types 0`) + Clipboard v1; after Hamza allowed the dialog: read (32 bytes), write (pasted "gremLAN portal probe"), new copy noticed (`SelectionOwnerChanged`, not owner) | — | not yet tried | probe removed afterwards |
+| Clipboard text: shortcut both ways, `send`/`get` on the PC | tested 2026-12-16 PC -> T490s (re-paired with clipboard both ways, GNOME dialog allowed) | — | not yet tried | |
+| Clipboard `send` on the laptop | tested 2026-12-16 after the fix in `09e94a2` (failed before: os error 11, non-blocking pipe) | — | not yet tried | |
+| Clipboard auto mode (sent on crossing, both ways) | tested 2026-12-16 (`clipboard = auto` on both) | tested 2026-12-16 | not yet tried | |
+| Secret-marked copy refused on the PC (shortcut prints "Clipboard not sent") | tested 2026-12-16 with a test program setting the Windows mark | n/a | not yet tried | |
+| KeePassXC copy refused on the laptop (KDE password hint) | n/a | tested 2026-12-16 (Hamza: passwords were refused) | not yet tried | |
+| Clipboard permission kept across restarts | failing 2026-12-16, by design of GNOME 50: the dialog returns every start even with "remember" ticked; registering an app ID didn't help. xdg-desktop-portal-gnome 50.0 saves a session only with devices or screen-cast streams | — | not yet tried | known limit, README |
+| PC clipboard backend (read, write, secret marks incl. unreadable ones, size cap) | tested 2026-12-16 on the PC, again after the review fixes: `cargo test -p gremlan-clipboard --test windows -- --ignored` | n/a | not yet tried | |
+| Clipboard portal after the review fixes (`2306539`, D-43 `69cbb92`) | — | tested 2026-12-16 (receive restarted on the new binary; auto mode and secret test) | not yet tried | |
+| Shared folder: PC lists and downloads the laptop's (`ls`, `download`) | tested 2026-12-16 (Hamza) | tested 2026-12-16 (serving) | not yet tried | re-paired with folder access, `share` set on both |
+| Shared folder: PC makes a folder and uploads with modify; laptop's log shows it (version 1) | tested 2026-12-16 | tested 2026-12-16 (log: made folder, uploaded version 1) | not yet tried | |
+| Shared folder: `upload --replace` | tested 2026-12-16 | tested 2026-12-16 (log: replaced, version 2) | not yet tried | |
+| Shared folder: nested `mkdir nestTest/test/nest` (`4c67bfb`) | tested 2026-12-16 | tested 2026-12-16 (log: each folder made) | not yet tried | |
+| Shared folder: `upload <file> <new path>` like cp, then `--replace` there (D-48) | tested 2026-12-16 | tested 2026-12-16 (log: uploaded nestTest/test/nest/hehe.txt version 1, replaced version 2) | not yet tried | failed before D-48 (the path was taken as a folder only) |
+| Shared folder: delete | tested 2026-12-16 | tested 2026-12-16 (log: deleted nestTest/test/nest/hehe.txt) | not yet tried | |
+| Shared folder: laptop uses the PC's folder (from `gremlan receive`) | not yet tried | not yet tried | not yet tried | the PC gave the laptop no folder access at pairing; re-pair with `read` to try |
+| Shared folder: read-only device refused a change | not yet tried | not yet tried | not yet tried | |
+| Shared folder: device with no folder access refused everything (ls, download, upload, mkdir, delete) | tested 2026-12-16 (PC refused; Claude's self-test program, laptop side over an SSH tunnel) | tested 2026-12-16 (asked) | not yet tried | the PC's pairing gives the laptop no folder access |
+| Shared folder: Bangla and emoji names; a folder uploaded and downloaded whole | tested 2026-12-16 PC -> laptop (self-test program against Hamza's running `receive`: 4 files, byte-identical round trip) | tested 2026-12-16 (serving) | not yet tried | laptop -> PC waits for folder access |
+| Shared folder: longest names and paths (255-byte Bangla name, deep path); one byte more refused before sending | tested 2026-12-16 PC -> laptop (round trip intact; 256 bytes and a 1039-byte path refused on the PC) | tested 2026-12-16 (stored on ext4) | not yet tried | automated: a Windows path over 260 characters works |
+| Shared folder: `cancel` mid-transfer leaves nothing | tested 2026-12-16 PC -> laptop: cancelled `upload --replace` left the old file (same hash, no version 2), cancelled download left no file | tested 2026-12-16: no `.gremlan-` temp files | not yet tried | |
+| Shared folder speed over the LAN | tested 2026-12-16: 200 MB up 17.8 s, down 17.2 s (about 11 MB/s) | tested 2026-12-16 | not yet tried | loopback: 59 MB/s up, 83 MB/s down; the LAN link sets the pace |
+| Manual connect by IP | tested 2026-12-15 and after: every real run used `gremlan pair <ip>` and `gremlan control <ip>` (192.168.1.13); there is no discovery, so it is the only way to connect | tested (serving) | not yet tried | a blocked discovery can't matter: none exists in v1 |
 
 Conditions still to cover: Wi-Fi client isolation, blocked multicast, elevated windows and lock
 screen on the PC, keyboard layouts (including Bangla), sleep and resume.
