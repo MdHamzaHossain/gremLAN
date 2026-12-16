@@ -92,12 +92,20 @@ that owns the folder.
 | Settings you can change | `settings` shows and edits them; a wrong value is refused, never guessed. |
 | Release builds | `scripts/release.sh`: a Windows exe (about 1 MB) and a static Linux binary (about 3.3 MB) with `SHA256SUMS`. Unsigned. |
 
+## v2 so far
+
+| Feature | Notes |
+|---|---|
+| The PC controls a Windows machine (`gremlan receive` on Windows) | Input only: pointer, clicks, scroll, typing, special keys. Clipboard and folder are refused there for now. Windows blocks input into administrator windows, the lock screen and UAC prompts. Tested PC -> Windows, 2026-12-16; kill switch and lock pause not yet tried |
+| A Linux laptop controls one other machine (`gremlan control <address>`) | Through GNOME's input-capture portal: GNOME asks once to allow it. The pointer leaves on touch (held keys apply only on Windows), the kill switch is the desktop's own shortcut, the Linux machine's clipboard isn't shared yet, and several laptops need Windows. Not yet tried |
+| The desktop window (`gremlan-app`, Windows) | Runs `gremlan control` as a child process and types the terminal's own lines into it, so it decides nothing (D-84). Home: start, stop, the output, a command line. Clipboard: send to or get from each laptop, send to all. Folder: list, download, upload, upload to all. Devices: paired devices and what each may do. Settings: simple or everything, and the theme. Home, Devices and Settings tried on the PC; Clipboard and Folder not yet |
+
 ## Not in v1
 
 - The laptop controlling the PC, and laptops controlling each other. The PC is the hub in v1;
   v2 aims for links that are each one-way, with no host and no server.
-- A graphical interface (planned after v1) and finding devices on the network by themselves.
-- Windows as a receiver, macOS, X11-specific testing, screen sharing and chat.
+- Finding devices on the network by themselves, and pairing from the window.
+- macOS, X11-specific testing, screen sharing and chat.
 - Two `gremlan control` at once on one PC (both would grab the mouse).
 - Old copies: the shared folder keeps none (replacing or deleting is final, and the log
   records it).
