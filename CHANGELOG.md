@@ -16,7 +16,10 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
   shortcuts; with one laptop, `control` already uses it.
 - A saved screen layout, `gremlan settings layout`, for several laptops: each one `right`, `left`,
   `above` or `below` the PC or an earlier laptop, optionally shifted along that edge. Saved and
-  checked now; used by `control` when multi-device lands.
+  checked; `gremlan control` with no address uses it.
+- `gremlan control` with no address controls every laptop in the saved layout: crossing where
+  screens touch (laptop to laptop too), the hotkey cycles, the home key comes back, the kill switch
+  disconnects them all, and typed commands take a laptop's name or `all`.
 
 ## 0.1.0 · 2026-12-16
 

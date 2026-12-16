@@ -21,6 +21,8 @@ Usage:
   gremlan control <address> [--port N] [--side right|left|top|bottom] [--edge E] [--hotkey K]
                                                    Windows: control a paired laptop; --side is
                                                    where the laptop sits (default right)
+  gremlan control [--edge E] [--hotkey K]          Windows: control every laptop in the saved
+                                                   layout (gremlan settings layout)
   gremlan devices                                  this device's key and the paired devices
   gremlan settings                                 show this machine's settings
   gremlan settings edge auto|<keys>|record         crossing out of this screen: on touch, or
@@ -49,7 +51,9 @@ Usage:
   (record: press the keys and let go; Windows only. Keys look like leftctrl+leftshift.)
 
 --edge and --hotkey change the setting for one run only. While gremlan control runs, type
-`send` (the PC's clipboard to the laptop) or `get` (the laptop's to the PC).
+`send` (the PC's clipboard to the laptop) or `get` (the laptop's to the PC). With several
+laptops, start a command with a layout name or `all` (`laptop-b get`, `all send`); without one
+it goes to the laptop the pointer is on or was last on.
 
 While gremlan control or receive runs, the other machine's shared folder: `ls [path]`,
 `download <path> [folder here]`, `upload [--replace] <file or folder> [there]`,
@@ -939,38 +943,122 @@ fn receive(_args: &[String]) -> Result<(), String> {
 
 // ---------------- control (Windows)
 
+/// One laptop `control` is connected to.
+#[cfg(windows)]
+struct Link {
+    screen: input_capture::layout::ScreenId,
+    /// its layout name, or with one laptop, the name it gave
+    name: String,
+    laptop: gremlan_trust::PublicKey,
+    address: SocketAddr,
+    writer: gremlan_trust::ChannelWriter<std::net::TcpStream>,
+    /// what last crossed between this laptop and the PC (D-47)
+    last_shared: gremlan_clipboard::LastShared,
+    pause: gremlan::controller::CrossingPause,
+    paused: bool,
+    last_sent: std::time::Instant,
+    /// its connection ended or failed: nothing more is sent to it
+    gone: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// its clipboard was asked for by the shortcut in auto mode: pass it on to the others (D-82)
+    relay: bool,
+}
+
+/// What a laptop's reader thread tells the loop.
+#[cfg(windows)]
+enum Heard {
+    Ended,
+    Locked,
+    Extending,
+    Extended,
+    Asking,
+    Clipboard,
+}
+
+/// Start reading what this laptop sends, and wrap its connection.
+#[cfg(windows)]
+fn connect_link(
+    screen: input_capture::layout::ScreenId,
+    name: String,
+    address: SocketAddr,
+    granted: gremlan::controller::Granted,
+    store: &gremlan_trust::TrustStore,
+    heard: &std::sync::mpsc::Sender<(input_capture::layout::ScreenId, Heard)>,
+) -> Link {
+    use gremlan::controller::{FromLaptop, LaptopMessages};
+    use gremlan_clipboard::{describe, WindowsClipboard};
+
+    let last_shared = gremlan_clipboard::LastShared::default();
+    let mut reader = granted.reader;
+    std::thread::spawn({
+        let (store, name, heard) = (store.clone(), name.clone(), heard.clone());
+        let (laptop, last_shared) = (granted.laptop, last_shared.clone());
+        move || {
+            let mut messages = LaptopMessages::new(laptop).with_last_shared(last_shared);
+            let mut clipboard = WindowsClipboard;
+            let tell = |what| heard.send((screen, what)).is_ok();
+            while let Ok(bytes) = reader.receive() {
+                let told = match messages.on_message(&bytes, &store, Some(&mut clipboard)) {
+                    Ok(FromLaptop::Ended) => break,
+                    Ok(FromLaptop::Locked) => tell(Heard::Locked),
+                    Ok(FromLaptop::Extending) => tell(Heard::Extending),
+                    Ok(FromLaptop::Asking) => tell(Heard::Asking),
+                    Ok(FromLaptop::Granted(seconds)) => {
+                        println!(
+                            "{name} extended control by {} min; cross to it again.",
+                            (seconds / 60).max(1)
+                        );
+                        tell(Heard::Extended)
+                    }
+                    Ok(FromLaptop::Clipboard(n)) => {
+                        println!("Clipboard from {name}: {n} bytes");
+                        tell(Heard::Clipboard)
+                    }
+                    Ok(FromLaptop::Refused(reason)) => {
+                        println!("Clipboard from {name} not used: {}", describe(reason));
+                        true
+                    }
+                    Ok(FromLaptop::NoClipboard(reason)) => {
+                        println!("No clipboard from {name}: {}", describe(reason));
+                        true
+                    }
+                    Ok(FromLaptop::Nothing) => true,
+                    Err(error) => {
+                        eprintln!("{name} broke the protocol ({error}); disconnecting");
+                        break;
+                    }
+                };
+                if !told {
+                    break;
+                }
+            }
+            let _ = heard.send((screen, Heard::Ended));
+        }
+    });
+    Link {
+        screen,
+        name,
+        laptop: granted.laptop,
+        address,
+        writer: granted.writer,
+        last_shared,
+        pause: gremlan::controller::CrossingPause::default(),
+        paused: false,
+        last_sent: std::time::Instant::now(),
+        gone: Default::default(),
+        relay: false,
+    }
+}
+
 #[cfg(windows)]
 fn control(args: &[String]) -> Result<(), String> {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::mpsc::RecvTimeoutError;
-    use std::sync::Arc;
-    use std::time::{Duration, Instant};
-
-    use gremlan::controller::{self, FromLaptop, LaptopMessages, KEEP_ALIVE};
-    use gremlan::folder_commands::{self, FolderCommand};
-    use gremlan_clipboard::{describe, WindowsClipboard};
-    use gremlan_proto::{Control, Edge, Event, Message};
+    use gremlan::controller;
+    use gremlan_proto::Edge;
     use input_capture::crossing::{HoldKeys, Rect};
     use input_capture::hotkey::Hotkey;
-    use input_capture::layout::PC;
-    use input_capture::{Action, Shortcuts, WindowsCapture};
+    use input_capture::walk::ONLY;
+    use input_capture::{Shortcuts, WindowsCapture};
 
     let mut options = parse(args)?;
-    let edge = match options.side.as_str() {
-        "right" => Edge::Right,
-        "left" => Edge::Left,
-        "top" => Edge::Top,
-        "bottom" => Edge::Bottom,
-        other => {
-            return Err(format!(
-                "--side must be right, left, top or bottom, not {other}"
-            ))
-        }
-    };
-    let host = options
-        .positional
-        .first()
-        .ok_or("give the laptop's address")?;
     let dir = config::config_dir()?;
     let key = config::load_or_create_key(&dir)?;
     let store = config::load_store(&dir)?;
@@ -980,126 +1068,270 @@ fn control(args: &[String]) -> Result<(), String> {
     }
     saved.check_shortcuts()?;
     let exit_keys = options.edge.take().unwrap_or_else(|| saved.edge.clone());
-    let hotkey_keys = saved.hotkey.clone();
-    let address = resolve(host, options.port)?;
-    let folder = start_folder(&dir, &saved);
-    let downloads = config::downloads_dir()?;
-
-    println!("Asking {address} for control; answer on the laptop...");
-    let granted = controller::request_control(address, &key, &store)?;
-    let key = Arc::new(key);
-    let (width, height) = granted.screen;
-    println!(
-        "\"{}\" granted control for {} min. Ctrl+C here (on the PC) stops.\n  \
-         to the laptop: the {} edge, {}\n  \
-         back: the laptop's edge, {} (its own setting)\n  \
-         either way: {}\n  \
-         back here at once: {}\n  \
-         kill switch (end and disconnect): {}\n  \
-         clipboard: {} (shares the clipboard of the machine the pointer is on), \
-         or type `send` / `get` here{}",
-        granted.laptop_name,
-        granted.seconds / 60,
-        options.side,
-        edge_rule(&exit_keys),
-        edge_rule(&granted.edge_keys),
-        settings::key_names(&hotkey_keys),
-        settings::key_names(&saved.home),
-        settings::key_names(&saved.kill_switch),
-        settings::key_names(&saved.clipboard_shortcut),
-        if saved.clipboard_auto {
-            "; also on every crossing"
-        } else {
-            ""
-        }
-    );
-
-    let remote = Rect {
-        left: 0,
-        top: 0,
-        right: width as i32,
-        bottom: height as i32,
-    };
     let keys = Shortcuts {
-        hotkey: Hotkey::new(&hotkey_keys).ok_or("invalid hotkey")?,
+        hotkey: Hotkey::new(&saved.hotkey).ok_or("invalid hotkey")?,
         home: Hotkey::new(&saved.home).ok_or("invalid home key")?,
         kill: Hotkey::new(&saved.kill_switch).ok_or("invalid kill switch")?,
         clipboard: Hotkey::new(&saved.clipboard_shortcut).ok_or("invalid clipboard shortcut")?,
     };
-    let hold = HoldKeys {
-        exit: exit_keys,
-        back: granted.edge_keys,
-    };
-    let capture = WindowsCapture::start(remote, edge, hold, keys).map_err(|e| e.to_string())?;
+    let (heard_tx, heard) = std::sync::mpsc::channel();
 
-    let ended = Arc::new(AtomicBool::new(false));
-    // Set by the reader when the laptop says it is locked; the loop takes input back (D-55).
-    let laptop_locked = Arc::new(AtomicBool::new(false));
-    // Set by the reader when the grant ran out and the laptop's user may extend it (D-58).
-    let laptop_extending = Arc::new(AtomicBool::new(false));
-    let laptop_extended = Arc::new(AtomicBool::new(false));
-    // Set by the reader when the laptop's user is asked about another device (D-61).
-    let laptop_asking = Arc::new(AtomicBool::new(false));
-    // What last crossed either way, shared by the reader (laptop text) and the sender (D-47).
-    let last_shared_out = gremlan_clipboard::LastShared::default();
-    let last_shared = last_shared_out.clone();
-    let laptop = granted.laptop;
-    let laptop_name = granted.laptop_name.clone();
-    let mut reader = granted.reader;
-    let mut writer = granted.writer;
-    std::thread::spawn({
-        let ended = Arc::clone(&ended);
-        let laptop_locked = Arc::clone(&laptop_locked);
-        let laptop_extending = Arc::clone(&laptop_extending);
-        let laptop_extended = Arc::clone(&laptop_extended);
-        let laptop_asking = Arc::clone(&laptop_asking);
-        let store = store.clone();
-        let name = laptop_name.clone();
-        move || {
-            let mut messages = LaptopMessages::new(laptop).with_last_shared(last_shared);
-            let mut clipboard = WindowsClipboard;
-            while let Ok(bytes) = reader.receive() {
-                match messages.on_message(&bytes, &store, Some(&mut clipboard)) {
-                    Ok(FromLaptop::Ended) => break,
-                    Ok(FromLaptop::Locked) => laptop_locked.store(true, Ordering::SeqCst),
-                    Ok(FromLaptop::Extending) => laptop_extending.store(true, Ordering::SeqCst),
-                    Ok(FromLaptop::Asking) => laptop_asking.store(true, Ordering::SeqCst),
-                    Ok(FromLaptop::Granted(seconds)) => {
-                        laptop_extended.store(true, Ordering::SeqCst);
-                        println!(
-                            "{name} extended control by {} min; cross to it again.",
-                            (seconds / 60).max(1)
-                        )
-                    }
-                    Ok(FromLaptop::Clipboard(n)) => println!("Clipboard from {name}: {n} bytes"),
-                    Ok(FromLaptop::Refused(reason)) => {
-                        println!("Clipboard from {name} not used: {}", describe(reason))
-                    }
-                    Ok(FromLaptop::NoClipboard(reason)) => {
-                        println!("No clipboard from {name}: {}", describe(reason))
-                    }
-                    Ok(FromLaptop::Nothing) => {}
-                    Err(error) => {
-                        eprintln!("{name} broke the protocol ({error}); disconnecting");
-                        break;
-                    }
+    let (capture, links) = match options.positional.first() {
+        // One laptop, as in v1: its edge maps in proportion (`Crossing`).
+        Some(host) => {
+            let edge = match options.side.as_str() {
+                "right" => Edge::Right,
+                "left" => Edge::Left,
+                "top" => Edge::Top,
+                "bottom" => Edge::Bottom,
+                other => {
+                    return Err(format!(
+                        "--side must be right, left, top or bottom, not {other}"
+                    ))
                 }
-            }
-            ended.store(true, Ordering::SeqCst);
+            };
+            let address = resolve(host, options.port)?;
+            println!("Asking {address} for control; answer on the laptop...");
+            let granted = controller::request_control(address, &key, &store)?;
+            let (width, height) = granted.screen;
+            println!(
+                "\"{}\" granted control for {} min. Ctrl+C here (on the PC) stops.\n  \
+                 to the laptop: the {} edge, {}\n  \
+                 back: the laptop's edge, {} (its own setting)\n  \
+                 either way: {}\n  \
+                 back here at once: {}\n  \
+                 kill switch (end and disconnect): {}\n  \
+                 clipboard: {} (shares the clipboard of the machine the pointer is on), \
+                 or type `send` / `get` here{}",
+                granted.laptop_name,
+                granted.seconds / 60,
+                options.side,
+                edge_rule(&exit_keys),
+                edge_rule(&granted.edge_keys),
+                settings::key_names(&saved.hotkey),
+                settings::key_names(&saved.home),
+                settings::key_names(&saved.kill_switch),
+                settings::key_names(&saved.clipboard_shortcut),
+                if saved.clipboard_auto {
+                    "; also on every crossing"
+                } else {
+                    ""
+                }
+            );
+            let remote = Rect {
+                left: 0,
+                top: 0,
+                right: width as i32,
+                bottom: height as i32,
+            };
+            let hold = HoldKeys {
+                exit: exit_keys,
+                back: granted.edge_keys.clone(),
+            };
+            let capture =
+                WindowsCapture::start(remote, edge, hold, keys).map_err(|e| e.to_string())?;
+            let name = granted.laptop_name.clone();
+            let link = connect_link(ONLY, name, address, granted, &store, &heard_tx);
+            (capture, vec![link])
         }
-    });
+        // Several laptops, from the saved layout (D-78, D-80).
+        None => control_layout(&saved, exit_keys, keys, &key, &store, &heard_tx)?,
+    };
+    drop(heard_tx);
+    run_control(capture, links, heard, key, store, saved, &dir)
+}
 
-    // Offer this PC's folder to the laptop (D-45): the laptop can't connect here, so the PC
-    // keeps one connection open for it, and opens a new one whenever that ends.
-    std::thread::spawn({
-        let (ended, key, store) = (Arc::clone(&ended), Arc::clone(&key), store.clone());
-        move || {
-            while !ended.load(Ordering::SeqCst) {
+/// Connect to every laptop in the saved layout, place those that answered, and start capture.
+#[cfg(windows)]
+fn control_layout(
+    saved: &settings::Settings,
+    exit_keys: Vec<u16>,
+    keys: input_capture::Shortcuts,
+    key: &gremlan_trust::DeviceKey,
+    store: &gremlan_trust::TrustStore,
+    heard: &std::sync::mpsc::Sender<(input_capture::layout::ScreenId, Heard)>,
+) -> Result<(input_capture::WindowsCapture, Vec<Link>), String> {
+    use gremlan::multi;
+
+    if saved.layout.is_empty() {
+        return Err(
+            "give the laptop's address, or save a layout of several with \
+                    `gremlan settings layout` (`gremlan` alone lists the commands)"
+                .into(),
+        );
+    }
+    // One at a time: each laptop's user answers in turn.
+    let mut answered = Vec::new();
+    for placement in &saved.layout {
+        let got = multi::split_address(&placement.address, DEFAULT_PORT)
+            .and_then(|(host, port)| resolve(host, port))
+            .and_then(|address| {
+                println!(
+                    "Asking {} ({address}) for control; answer there...",
+                    placement.name
+                );
+                gremlan::controller::request_control(address, key, store).map(|g| (address, g))
+            });
+        match got {
+            Ok(got) => answered.push(Some(got)),
+            Err(error) => {
+                println!("{}: {error}; going on without it.", placement.name);
+                answered.push(None);
+            }
+        }
+    }
+    let sizes: Vec<_> = answered
+        .iter()
+        .map(|got| got.as_ref().map(|(_, granted)| granted.screen))
+        .collect();
+    let (layout, placed) = multi::place(input_capture::desktop(), &saved.layout, &sizes)?;
+    let reachable = layout.reachable();
+    let mut leave_keys = vec![Vec::new(); layout.screens().len()];
+    leave_keys[input_capture::layout::PC] = exit_keys.clone();
+    let mut links = Vec::new();
+    for ((placement, result), got) in saved.layout.iter().zip(placed).zip(answered) {
+        let Some((address, granted)) = got else {
+            continue; // said above
+        };
+        match result {
+            Ok(screen) => {
+                println!(
+                    "{}: \"{}\" granted control for {} min; back out of it: {}{}",
+                    placement.name,
+                    granted.laptop_name,
+                    granted.seconds / 60,
+                    edge_rule(&granted.edge_keys),
+                    if reachable[screen] {
+                        ""
+                    } else {
+                        " (no edge leads to it: reach it with the hotkey)"
+                    }
+                );
+                leave_keys[screen] = granted.edge_keys.clone();
+                let name = placement.name.clone();
+                links.push(connect_link(screen, name, address, granted, store, heard));
+            }
+            // Dropping `granted` closes its connection, which ends its session there.
+            Err(why) => println!("{}: left out, {why}; disconnected.", placement.name),
+        }
+    }
+    if links.is_empty() {
+        return Err("no laptop in the layout could be controlled".into());
+    }
+    println!(
+        "Controlling {} laptops. Ctrl+C here (on the PC) stops.\n  \
+         out of this PC: {}\n  \
+         next laptop: {}; back here at once: {}\n  \
+         kill switch (every laptop disconnects): {}\n  \
+         clipboard: {} sends this PC's to every laptop; on a laptop, gets that laptop's{}\n  \
+         commands: start with a name or `all` (`laptop-b ls`, `all send`); without one, they \
+         go to the laptop the pointer is on or was last on",
+        links.len(),
+        edge_rule(&exit_keys),
+        settings::key_names(&saved.hotkey),
+        settings::key_names(&saved.home),
+        settings::key_names(&saved.kill_switch),
+        settings::key_names(&saved.clipboard_shortcut),
+        if saved.clipboard_auto {
+            " and passes it on to the others; also on every crossing"
+        } else {
+            ""
+        }
+    );
+    let capture = input_capture::WindowsCapture::start_layout(layout, leave_keys, keys)
+        .map_err(|e| e.to_string())?;
+    Ok((capture, links))
+}
+
+/// The PC's clipboard as messages for one laptop, or nothing (and why, printed). `auto`: a
+/// crossing in auto mode, which sends only a new copy (D-47) and says nothing about an empty
+/// clipboard.
+#[cfg(windows)]
+fn clipboard_out(
+    link: &Link,
+    store: &gremlan_trust::TrustStore,
+    saved: &settings::Settings,
+    several: bool,
+    auto: bool,
+) -> Vec<gremlan_proto::Message> {
+    let mut clipboard = gremlan_clipboard::WindowsClipboard;
+    match gremlan::controller::clipboard_to_send(
+        &link.laptop,
+        store,
+        &mut clipboard,
+        &saved.clipboard_ignore,
+        &link.last_shared,
+        auto,
+    ) {
+        Ok(pieces) => pieces
+            .into_iter()
+            .map(gremlan_proto::Message::Control)
+            .collect(),
+        Err(reason) => {
+            let quiet = auto && reason == gremlan_proto::NoClipboard::Empty;
+            if !quiet {
+                let to = if several {
+                    format!(" to {}", link.name)
+                } else {
+                    String::new()
+                };
+                println!(
+                    "Clipboard not sent{to}: {}",
+                    gremlan_clipboard::describe(reason)
+                );
+            }
+            Vec::new()
+        }
+    }
+}
+
+/// The loop of `control`, with one laptop or several: input, shortcuts, typed commands and what
+/// each laptop says, until every laptop is gone, the kill switch, or capture stops.
+#[cfg(windows)]
+fn run_control(
+    capture: input_capture::WindowsCapture,
+    mut links: Vec<Link>,
+    heard: std::sync::mpsc::Receiver<(input_capture::layout::ScreenId, Heard)>,
+    key: gremlan_trust::DeviceKey,
+    store: gremlan_trust::TrustStore,
+    saved: settings::Settings,
+    dir: &std::path::Path,
+) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    use std::sync::mpsc::RecvTimeoutError;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use gremlan::controller::{self, KEEP_ALIVE};
+    use gremlan::folder_commands::{self, FolderCommand};
+    use gremlan::multi::{self, Target};
+    use gremlan_proto::{Control, Event, Message};
+    use input_capture::layout::{ScreenId, PC};
+    use input_capture::walk::ONLY;
+    use input_capture::Action;
+
+    let key = Arc::new(key);
+    let folder = Arc::new(start_folder(dir, &saved));
+    let downloads = config::downloads_dir()?;
+    let several = links.len() > 1;
+
+    // Offer this PC's folder to each laptop (D-45): a laptop can't connect here, so the PC keeps
+    // one connection open for it, and opens a new one whenever that ends.
+    for link in &links {
+        let (gone, key, store, folder) = (
+            Arc::clone(&link.gone),
+            Arc::clone(&key),
+            store.clone(),
+            Arc::clone(&folder),
+        );
+        let address = link.address;
+        std::thread::spawn(move || {
+            while !gone.load(Ordering::SeqCst) {
                 let _ = controller::serve_folder(address, &key, &store, &folder);
                 std::thread::sleep(Duration::from_secs(2));
             }
-        }
-    });
+        });
+    }
 
     // Commands typed in this terminal: `send`, `get`, and the folder commands.
     let (typed_tx, typed) = std::sync::mpsc::channel::<String>();
@@ -1111,111 +1343,183 @@ fn control(args: &[String]) -> Result<(), String> {
         }
     });
     let folder_work = folder_commands::FolderWork::default();
-    let mut pc_clipboard = WindowsClipboard;
-    // The PC's clipboard as messages for the laptop, or nothing (and why, printed).
-    // `auto`: a crossing in auto mode, which sends only a new copy (D-47) and says nothing
-    // about an empty clipboard.
-    let mut clipboard_out = |auto: bool| -> Vec<Message> {
-        match controller::clipboard_to_send(
-            &laptop,
-            &store,
-            &mut pc_clipboard,
-            &saved.clipboard_ignore,
-            &last_shared_out,
-            auto,
-        ) {
-            Ok(pieces) => pieces.into_iter().map(Message::Control).collect(),
-            Err(reason) => {
-                let quiet = auto && reason == gremlan_proto::NoClipboard::Empty;
-                if !quiet {
-                    println!("Clipboard not sent: {}", describe(reason));
+
+    let index = |links: &[Link], screen: ScreenId| links.iter().position(|l| l.screen == screen);
+    let is_gone = |link: &Link| link.gone.load(Ordering::SeqCst);
+    // Where input went last, as the events say (the hook knows for sure; this is for commands).
+    let mut on = PC;
+    let mut last_on: Option<ScreenId> = if several { None } else { Some(ONLY) };
+    let reason = loop {
+        if links.iter().all(is_gone) {
+            break if several {
+                "every laptop left"
+            } else {
+                "the laptop ended control (grant over, refused or disconnected)"
+            };
+        }
+        let mut out: Vec<Vec<Message>> = vec![Vec::new(); links.len()];
+        for (screen, what) in heard.try_iter() {
+            let Some(i) = index(&links, screen) else {
+                continue;
+            };
+            let link = &mut links[i];
+            let name = link.name.clone();
+            match what {
+                Heard::Ended => {
+                    if !link.gone.swap(true, Ordering::SeqCst) {
+                        capture.disconnected(screen);
+                        if several {
+                            println!("{name} left; the others stay connected.");
+                        }
+                    }
                 }
-                Vec::new()
+                Heard::Locked => {
+                    link.pause.locked(Instant::now());
+                    capture.release_from(screen);
+                    println!("{name} is locked; input is back here. Unlock it to cross again.");
+                }
+                Heard::Extending => {
+                    // No crossing until the user there says yes: it would only bounce back (D-58).
+                    link.pause.extending();
+                    capture.release_from(screen);
+                    println!(
+                        "{name}'s time ran out; input is back here. Waiting for someone at \
+                         {name} to extend it..."
+                    );
+                }
+                Heard::Extended => link.pause.extended(),
+                Heard::Asking => {
+                    link.pause.locked(Instant::now()); // the same short pause: no end signal comes
+                    capture.release_from(screen);
+                    println!(
+                        "Another device asked {name} for control; input is back here while \
+                         someone there answers."
+                    );
+                }
+                Heard::Clipboard => {
+                    // D-82: asked for by the shortcut in auto mode: on to every other laptop.
+                    if std::mem::take(&mut link.relay) {
+                        for (j, other) in links.iter().enumerate() {
+                            if j != i && !is_gone(other) {
+                                out[j].extend(clipboard_out(other, &store, &saved, several, false));
+                            }
+                        }
+                    }
+                }
             }
         }
-    };
-
-    let send = |writer: &mut gremlan_trust::ChannelWriter<std::net::TcpStream>,
-                message: Message| {
-        message
-            .encode()
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| writer.send(&bytes).map_err(|e| e.to_string()))
-    };
-    let mut last_sent = Instant::now();
-    let mut pause = controller::CrossingPause::default();
-    let mut paused = false;
-    let reason = loop {
-        if ended.load(Ordering::SeqCst) {
-            break "the laptop ended control (grant over, refused or disconnected)";
-        }
-        if laptop_locked.swap(false, Ordering::SeqCst) {
-            pause.locked(Instant::now());
-            capture.release();
-            println!("{laptop_name} is locked; input is back here. Unlock it to cross again.");
-        }
-        if laptop_extending.swap(false, Ordering::SeqCst) {
-            // No crossing until the user there says yes: it would only bounce back (D-58).
-            pause.extending();
-            capture.release();
-            println!(
-                "{laptop_name}'s time ran out; input is back here. Waiting for someone at \
-                 {laptop_name} to extend it..."
-            );
-        }
-        if laptop_extended.swap(false, Ordering::SeqCst) {
-            pause.extended();
-        }
-        if laptop_asking.swap(false, Ordering::SeqCst) {
-            pause.locked(Instant::now()); // the same short pause: no end signal comes
-            capture.release();
-            println!(
-                "Another device asked {laptop_name} for control; input is back here while \
-                 someone there answers."
-            );
-        }
-        if pause.paused(Instant::now()) != paused {
-            paused = !paused;
-            capture.pause_crossing(paused);
+        for link in &mut links {
+            if link.pause.paused(Instant::now()) != link.paused {
+                link.paused = !link.paused;
+                capture.pause_screen(link.screen, link.paused);
+            }
         }
         if capture.kill_switch_pressed() {
-            // The hook queued ReleaseAll and Leave (if input was on the laptop): send them, then
-            // close. Closing ends the laptop's session, which drops the grant.
-            for (_, event) in capture.events().try_iter() {
-                let _ = send(&mut writer, Message::Input(event));
+            // The hook queued ReleaseAll and Leave (if input was on a laptop): send them, then
+            // close every connection. Closing ends each laptop's session, which drops its grant.
+            for (screen, event) in capture.events().try_iter() {
+                if let Some(i) = index(&links, screen) {
+                    let _ = send_message(&mut links[i].writer, Message::Input(event));
+                }
             }
-            break "kill switch pressed; the connection is closed and the laptop must allow again";
+            break if several {
+                "kill switch pressed; every laptop is disconnected and must allow again"
+            } else {
+                "kill switch pressed; the connection is closed and the laptop must allow again"
+            };
         }
-        let mut messages = Vec::new();
         for action in capture.actions().try_iter() {
             match action {
-                Action::ShareClipboard { screen: PC } => messages.extend(clipboard_out(false)),
-                Action::ShareClipboard { .. } => {
-                    messages.push(Message::Control(Control::ClipboardRequest))
+                // D-82: from this PC, to every laptop.
+                Action::ShareClipboard { screen: PC } => {
+                    for (i, link) in links.iter().enumerate() {
+                        if !is_gone(link) {
+                            out[i].extend(clipboard_out(link, &store, &saved, several, false));
+                        }
+                    }
+                }
+                Action::ShareClipboard { screen } => {
+                    if let Some(i) = index(&links, screen) {
+                        out[i].push(Message::Control(Control::ClipboardRequest));
+                        links[i].relay = several && saved.clipboard_auto;
+                    }
                 }
             }
         }
-        for typed_line in typed.try_iter() {
-            match folder_commands::parse(&typed_line) {
+        for line in typed.try_iter() {
+            if line.is_empty() {
+                continue;
+            }
+            if line.eq_ignore_ascii_case("cancel") {
+                cancel_folder_command(&folder_work, || {});
+                continue;
+            }
+            let live: Vec<(ScreenId, &str)> = links
+                .iter()
+                .filter(|l| !is_gone(l))
+                .map(|l| (l.screen, l.name.as_str()))
+                .collect();
+            let (target, command) = match multi::target(&line, &live, last_on) {
+                Ok(found) => found,
+                Err(error) => {
+                    println!("{error}");
+                    continue;
+                }
+            };
+            let targets: Vec<usize> = (0..links.len())
+                .filter(|&i| !is_gone(&links[i]))
+                .filter(|&i| target == Target::All || target == Target::One(links[i].screen))
+                .collect();
+            if targets.is_empty() {
+                println!("That laptop isn't connected any more.");
+                continue;
+            }
+            match folder_commands::parse(command) {
                 Some(Err(error)) => println!("{error}"),
                 Some(Ok(FolderCommand::Cancel)) => cancel_folder_command(&folder_work, || {}),
                 Some(Ok(command)) => {
+                    let jobs: Vec<(String, SocketAddr)> = targets
+                        .iter()
+                        .map(|&i| (links[i].name.clone(), links[i].address))
+                        .collect();
                     let (key, store, downloads) =
                         (Arc::clone(&key), store.clone(), downloads.clone());
                     start_folder_command(&folder_work, move |work| {
-                        let (mut asker, socket) =
-                            controller::ask_folder_cancellable(address, &key, &store)
-                                .map_err(gremlan_files::AskError::Broken)?;
-                        work.attach(socket)?;
-                        folder_commands::run(&mut asker, &command, &downloads, &mut |line| {
-                            println!("{line}")
-                        })
+                        for (name, address) in jobs {
+                            if several {
+                                println!("{name}:");
+                            }
+                            let done = controller::ask_folder_cancellable(address, &key, &store)
+                                .map_err(gremlan_files::AskError::Broken)
+                                .and_then(|(mut asker, socket)| {
+                                    work.attach(socket)?;
+                                    folder_commands::run(
+                                        &mut asker,
+                                        &command,
+                                        &downloads,
+                                        &mut |line| println!("{line}"),
+                                    )
+                                });
+                            match done {
+                                Ok(()) => {}
+                                // Cancelled: stop here, for every laptop.
+                                Err(error) if work.check().is_err() => return Err(error),
+                                Err(error) => println!("{name}: not done: {error}"),
+                            }
+                        }
+                        Ok(())
                     });
                 }
-                None => match typed_line.to_ascii_lowercase().as_str() {
-                    "send" => messages.extend(clipboard_out(false)),
-                    "get" => messages.push(Message::Control(Control::ClipboardRequest)),
-                    "" => {}
+                None => match command.to_ascii_lowercase().as_str() {
+                    "send" => {
+                        for &i in &targets {
+                            out[i].extend(clipboard_out(&links[i], &store, &saved, several, false));
+                        }
+                    }
+                    "get" if targets.len() > 1 => {
+                        println!("`get` takes one laptop's clipboard: start it with a name.")
+                    }
+                    "get" => out[targets[0]].push(Message::Control(Control::ClipboardRequest)),
                     other => println!(
                         "unknown command `{other}`: `send`, `get`; {}",
                         folder_commands::HELP
@@ -1224,35 +1528,69 @@ fn control(args: &[String]) -> Result<(), String> {
             }
         }
         match capture.events().recv_timeout(Duration::from_millis(50)) {
-            Ok((_, event)) => {
-                // Auto mode: the PC's clipboard goes ahead of the pointer, so it is there to
-                // paste the moment the pointer arrives.
-                if saved.clipboard_auto && matches!(event, Event::Enter { .. }) {
-                    messages.extend(clipboard_out(true));
+            Ok((screen, event)) => {
+                if let Some(i) = index(&links, screen) {
+                    match event {
+                        Event::Enter { .. } => {
+                            (on, last_on) = (screen, Some(screen));
+                            // Auto mode: the PC's clipboard goes ahead of the pointer, so it is
+                            // there to paste the moment the pointer arrives.
+                            if saved.clipboard_auto {
+                                out[i].extend(clipboard_out(
+                                    &links[i], &store, &saved, several, true,
+                                ));
+                            }
+                        }
+                        Event::Leave if on == screen => on = PC,
+                        _ => {}
+                    }
+                    out[i].push(Message::Input(event));
                 }
-                messages.push(Message::Input(event));
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break "capture stopped",
         }
-        if messages.is_empty() && last_sent.elapsed() >= KEEP_ALIVE {
-            messages.push(Message::Control(Control::KeepAlive));
+        for (link, messages) in links.iter_mut().zip(out) {
+            if is_gone(link) {
+                continue;
+            }
+            let mut messages = messages;
+            if messages.is_empty() && link.last_sent.elapsed() >= KEEP_ALIVE {
+                messages.push(Message::Control(Control::KeepAlive));
+            }
+            if messages.is_empty() {
+                continue;
+            }
+            if messages
+                .into_iter()
+                .any(|message| send_message(&mut link.writer, message).is_err())
+            {
+                link.gone.store(true, Ordering::SeqCst);
+                capture.disconnected(link.screen);
+                println!("The connection to {} failed.", link.name);
+                continue;
+            }
+            link.last_sent = Instant::now();
         }
-        if messages.is_empty() {
-            continue;
-        }
-        if messages
-            .into_iter()
-            .any(|message| send(&mut writer, message).is_err())
-        {
-            break "the connection to the laptop failed";
-        }
-        last_sent = Instant::now();
     };
     capture.release();
     drop(capture);
+    for link in &links {
+        link.gone.store(true, Ordering::SeqCst);
+    }
     println!("Stopped: {reason}. Input is back on this PC.");
     Ok(())
+}
+
+#[cfg(windows)]
+fn send_message(
+    writer: &mut gremlan_trust::ChannelWriter<std::net::TcpStream>,
+    message: gremlan_proto::Message,
+) -> Result<(), String> {
+    message
+        .encode()
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| writer.send(&bytes).map_err(|e| e.to_string()))
 }
 
 #[cfg(not(windows))]

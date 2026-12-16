@@ -74,10 +74,30 @@ Keys while it runs:
 |---|---|
 | Move the cursor past the edge on the `--side` | Crosses to the laptop. |
 | Ctrl+Alt+Shift+G | Switches between the PC and the laptop. Always brings input back. |
+| Ctrl+Alt+Shift+H | Back to the PC at once. |
 | Ctrl+Alt+Shift+K | **Kill switch.** Input back at once, the connection closes, `control` exits. The laptop must allow again. |
 | Ctrl+Alt+Shift+C | Shares the clipboard of the machine the pointer is on. |
 
 (Those are the defaults; each can be changed with `settings`.)
+
+### `control` with several laptops (PC)
+
+`gremlan control` with no address connects to every laptop in the saved layout
+(`gremlan settings layout`, D-80), one after another; each laptop's user answers in turn. A laptop
+that doesn't answer, sits beside one that didn't, or would overlap another screen is left out with
+the reason; the rest are controlled. Not yet tried by hand (see the test matrix).
+
+| Keys | What happens |
+|---|---|
+| Move the cursor past an edge | Crosses to the screen touching it there: PC to laptop, laptop to laptop, laptop to PC. An edge nothing touches is a wall. |
+| Ctrl+Alt+Shift+G | Next laptop, then back to the PC (D-78). |
+| Ctrl+Alt+Shift+H | Back to the PC at once (D-79). |
+| Ctrl+Alt+Shift+K | **Kill switch.** Every laptop disconnects; `control` exits. |
+| Ctrl+Alt+Shift+C | On the PC: its clipboard to every laptop. On a laptop: that laptop's to the PC; with `clipboard = auto`, also on to every other laptop (D-82). |
+
+Typed commands may start with a layout name or `all`: `laptop-b ls docs`, `all send`,
+`all upload report.pdf`. Without one they go to the laptop the pointer is on or was last on
+(D-81); `get` takes one laptop's clipboard, so it needs one laptop.
 
 ## Typing commands while `control` or `receive` runs
 

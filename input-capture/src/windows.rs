@@ -63,7 +63,8 @@ use crate::ownership::{Ownership, Route};
 use crate::scancode::windows_to_evdev;
 use crate::walk::{Mover, Step, Walk, ONLY};
 
-/// Thread message asking the hook thread to bring input back to this machine.
+/// Thread message asking the hook thread to bring input back to this machine (from the screen
+/// in wparam only, if lparam is 1).
 const WM_GREMLAN_RELEASE: u32 = WM_APP + 1;
 /// wparam 1 pauses crossing to the screen in lparam, 0 resumes it (`pause_screen`)
 const WM_GREMLAN_PAUSE: u32 = WM_APP + 2;
@@ -217,6 +218,13 @@ impl WindowsCapture {
     /// call `release` for that.
     pub fn pause_crossing(&self, paused: bool) {
         self.pause_screen(ONLY, paused);
+    }
+
+    /// Bring input back here only if it is on this laptop now (it locked, its time ran out).
+    /// The hook decides, since it knows where input is; the caller may be a moment behind.
+    pub fn release_from(&self, screen: ScreenId) {
+        // SAFETY: as in `release`.
+        unsafe { PostThreadMessageW(self.thread_id, WM_GREMLAN_RELEASE, screen, 1) };
     }
 
     /// As `pause_crossing`, for one of several laptops.
@@ -384,7 +392,12 @@ fn run_hook_thread(
             if msg.message == WM_TIMER && msg.hwnd.is_null() {
                 with_state(|state| state.on_lock(is_locked()));
             } else if msg.message == WM_GREMLAN_RELEASE {
-                with_state(|state| state.force_local());
+                // lparam 1: only if input is on the screen in wparam (`release_from`).
+                with_state(|state| {
+                    if msg.lParam != 1 || state.mover.on() == msg.wParam {
+                        state.force_local()
+                    }
+                });
             } else if msg.message == WM_GREMLAN_PAUSE {
                 let screen = msg.lParam as ScreenId;
                 with_state(|state| state.mover.set_paused(screen, msg.wParam != 0));
