@@ -146,6 +146,12 @@ breaks caught (pin check off, frame check off, channel continuing after a failur
   **Limits:** a PC that left the right code on the terminal line by luck (1 in 9,000 per try)
   would still need the user to press Enter on it; a PC that already started a program on the
   laptop during its grant can answer any question, as it can do anything the user can.
+- How long the laptop listens (D-62): `gremlan receive` stops after `receive-timeout` minutes
+  with nobody connected (30 by default; 0 never stops), or when the first session ends with
+  `--once`, so port 4250 isn't left open by accident. Only a paired device's connection counts:
+  a stranger's handshakes can't keep it running (`an_unpaired_device_cannot_keep_receive_awake`);
+  it never stops while a device is connected (`receive_does_not_stop_while_a_device_is_connected`,
+  `the_stop_rule`, `once_stops_when_the_first_session_ends`).
 - Kill switch (D-34, PC): left Ctrl+Alt+Shift+K by default, physical keys only (injected events
   are ignored like all others). Checked before the hotkey; brings input back, sends `ReleaseAll`
   and `Leave`, then the PC closes the connection, which ends the laptop's session and drops its

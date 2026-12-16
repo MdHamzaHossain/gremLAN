@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gremlan::controller::{self, Granted};
-use gremlan::receiver::{self, GrantPrompt, Indicator, Injector, LockState, Receiver};
+use gremlan::receiver::{
+    self, GrantPrompt, Indicator, Injector, LockState, Receiver, Stop, Stopped,
+};
 use gremlan::settings::DEFAULT_EXTEND_WINDOW;
 use gremlan_clipboard::{Clipboard, Copied};
 use gremlan_proto::{Control, Edge, Event, Message, NoClipboard, State};
@@ -237,6 +239,8 @@ struct Laptop {
     clipboard: FakeClipboard,
     extend: ExtendAnswers,
     guarded: GuardedAnswers,
+    /// why `serve_until` returned, once it has (D-62)
+    stopped: Arc<Mutex<Option<Stopped>>>,
 }
 
 struct Pc {
@@ -316,9 +320,11 @@ fn start_laptop_with(
         clipboard,
         clipboard_auto,
         DEFAULT_EXTEND_WINDOW,
+        None,
     )
 }
 
+#[allow(clippy::too_many_arguments)] // a test builder; each caller sets a few
 fn start_laptop_full(
     key: DeviceKey,
     store: TrustStore,
@@ -327,6 +333,7 @@ fn start_laptop_full(
     clipboard: FakeClipboard,
     clipboard_auto: bool,
     extend_window: Duration,
+    stop: Option<Stop>,
 ) -> Laptop {
     let extend = ExtendAnswers::default();
     let guarded = GuardedAnswers::default();
@@ -363,7 +370,17 @@ fn start_laptop_full(
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let serving = Arc::clone(&receiver);
-    std::thread::spawn(move || serving.serve(listener));
+    let stopped = Arc::new(Mutex::new(None));
+    match stop {
+        None => drop(std::thread::spawn(move || serving.serve(listener))),
+        Some(stop) => {
+            let stopped = Arc::clone(&stopped);
+            std::thread::spawn(move || {
+                let why = serving.serve_until(listener, stop).unwrap();
+                *stopped.lock().unwrap() = Some(why);
+            });
+        }
+    }
     Laptop {
         receiver,
         address,
@@ -374,6 +391,7 @@ fn start_laptop_full(
         clipboard,
         extend,
         guarded,
+        stopped,
     }
 }
 
@@ -1394,6 +1412,7 @@ fn with_no_window_an_expired_grant_ends_at_once() {
         FakeClipboard::default(),
         false,
         Duration::ZERO,
+        None,
     );
     let mut granted = connect(&laptop, &pc).unwrap();
     send_input(&mut granted, ENTER);
@@ -1485,6 +1504,7 @@ fn an_answer_after_the_window_does_not_extend() {
         FakeClipboard::default(),
         false,
         Duration::from_millis(100),
+        None,
     );
     laptop
         .extend
@@ -1631,4 +1651,137 @@ fn an_unanswered_question_does_not_pause_control_for_ever() {
     send_input(&mut first, ENTER);
     send_input(&mut first, KEY_A);
     wait_until("typing again", || laptop.recorder.injected() == [KEY_A]);
+}
+
+// ---------------- receive stops on its own (D-62)
+
+/// A laptop that stops by `stop`, its paired PC, and a PC it never paired (that still pins the
+/// laptop's key, so its handshake gets as far as the laptop's check).
+fn laptop_stopping(stop: Stop) -> (Laptop, Pc, Pc) {
+    let laptop_key = DeviceKey::generate().unwrap();
+    let pc = pc_pinning(&laptop_key);
+    let stranger = pc_pinning(&laptop_key);
+    let mut store = TrustStore::new();
+    store.pair(pc.key.public(), "PC", input_only()).unwrap();
+    let laptop = start_laptop_full(
+        laptop_key,
+        store,
+        Some(HOUR),
+        Vec::new(),
+        FakeClipboard::default(),
+        false,
+        DEFAULT_EXTEND_WINDOW,
+        Some(stop),
+    );
+    (laptop, pc, stranger)
+}
+
+fn stopped(laptop: &Laptop) -> Option<Stopped> {
+    *laptop.stopped.lock().unwrap()
+}
+
+/// Keep a connection alive (the laptop ends a silent one) for `how_long`.
+fn stay_connected(granted: &mut Granted, how_long: Duration) {
+    let until = Instant::now() + how_long;
+    while Instant::now() < until {
+        send(granted, Message::Control(Control::KeepAlive));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn receive_stops_after_the_idle_time_with_nobody_connected() {
+    let idle = Duration::from_millis(400);
+    let (laptop, pc, _) = laptop_stopping(Stop { idle, once: false });
+    wait_until("stopped", || stopped(&laptop) == Some(Stopped::Idle));
+    settle();
+    assert!(connect(&laptop, &pc).is_err(), "still listening");
+}
+
+/// Never while a device is connected, however long; the time counts again from the disconnect.
+#[test]
+fn receive_does_not_stop_while_a_device_is_connected() {
+    let idle = Duration::from_millis(400);
+    let (laptop, pc, _) = laptop_stopping(Stop { idle, once: false });
+    let mut granted = connect(&laptop, &pc).unwrap();
+    stay_connected(&mut granted, Duration::from_millis(1200));
+    assert_eq!(stopped(&laptop), None, "stopped during control");
+    drop(granted);
+    let disconnected = Instant::now();
+    wait_until("stopped", || stopped(&laptop) == Some(Stopped::Idle));
+    assert!(
+        disconnected.elapsed() >= Duration::from_millis(300),
+        "counted from the start"
+    );
+}
+
+/// Handshakes from unpaired devices don't count as someone connected, so they can't keep
+/// `receive` running.
+#[test]
+fn an_unpaired_device_cannot_keep_receive_awake() {
+    let idle = Duration::from_millis(500);
+    let (laptop, _, stranger) = laptop_stopping(Stop { idle, once: false });
+    let started = Instant::now();
+    while stopped(&laptop).is_none() {
+        assert!(started.elapsed() < Duration::from_secs(3), "kept awake");
+        assert!(connect(&laptop, &stranger).is_err());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(stopped(&laptop), Some(Stopped::Idle));
+}
+
+/// `--once`: stops when the first session ends, not before.
+#[test]
+fn once_stops_when_the_first_session_ends() {
+    let (laptop, pc, _) = laptop_stopping(Stop {
+        idle: Duration::ZERO,
+        once: true,
+    });
+    settle();
+    assert_eq!(stopped(&laptop), None, "stopped before any session");
+    let mut granted = connect(&laptop, &pc).unwrap();
+    stay_connected(&mut granted, Duration::from_millis(600));
+    assert_eq!(stopped(&laptop), None, "stopped during the session");
+    drop(granted);
+    wait_until("stopped", || stopped(&laptop) == Some(Stopped::Once));
+}
+
+/// The rule itself: zero waits for ever; anyone connected (a session or a folder connection)
+/// keeps it running; `once` needs a session to have ended.
+#[test]
+fn the_stop_rule() {
+    let now = Instant::now();
+    let long_ago = now - Duration::from_secs(10 * 365 * 24 * 3600);
+    let never = Stop {
+        idle: Duration::ZERO,
+        once: false,
+    };
+    let minute = Stop {
+        idle: Duration::from_secs(60),
+        once: false,
+    };
+    let once = Stop {
+        idle: Duration::ZERO,
+        once: true,
+    };
+    assert_eq!(receiver::stop_reason(never, 0, long_ago, true, now), None);
+    assert_eq!(
+        receiver::stop_reason(minute, 0, now - Duration::from_secs(60), false, now),
+        Some(Stopped::Idle)
+    );
+    assert_eq!(
+        receiver::stop_reason(minute, 0, now - Duration::from_secs(59), false, now),
+        None
+    );
+    assert_eq!(receiver::stop_reason(minute, 1, long_ago, false, now), None);
+    assert_eq!(receiver::stop_reason(once, 0, now, false, now), None);
+    assert_eq!(
+        receiver::stop_reason(once, 0, now, true, now),
+        Some(Stopped::Once)
+    );
+    assert_eq!(
+        receiver::stop_reason(once, 1, now, true, now),
+        None,
+        "a folder connection still open"
+    );
 }

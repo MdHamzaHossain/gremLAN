@@ -292,3 +292,34 @@ fn notifications_default_to_on_and_can_be_turned_off() {
         );
     }
 }
+
+/// Hamza, 2026-12-16 (D-62): how long `receive` waits with nobody connected before it stops;
+/// 0 (or `never`) waits for ever. Minutes; 30 by default.
+#[test]
+fn the_receive_timeout_defaults_to_30_minutes_and_zero_is_never() {
+    assert_eq!(
+        Settings::default().receive_timeout,
+        Duration::from_secs(30 * 60)
+    );
+    for (text, minutes) in [
+        ("5", 5),
+        ("0", 0),
+        ("never", 0),
+        ("Never", 0),
+        ("10080", 10080),
+    ] {
+        let settings = Settings::from_text(&format!("receive-timeout = {text}")).unwrap();
+        assert_eq!(
+            settings.receive_timeout,
+            Duration::from_secs(minutes * 60),
+            "{text}"
+        );
+        assert_eq!(Settings::from_text(&settings.to_text()).unwrap(), settings);
+    }
+    for wrong in ["10081", "-1", "30m", "", "1.5", "off-ish"] {
+        assert!(
+            Settings::from_text(&format!("receive-timeout = {wrong}")).is_err(),
+            "{wrong}"
+        );
+    }
+}

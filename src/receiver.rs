@@ -39,7 +39,7 @@
 
 use std::collections::HashMap;
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -174,6 +174,12 @@ pub struct Receiver {
     extend_window: Duration,
     /// how long a question asked while someone controls may pause input (D-61)
     guarded_wait: Duration,
+    /// connections from paired devices open now, sessions and folders alike (D-62)
+    open: AtomicUsize,
+    /// when the last of them ended (or when this receiver started)
+    quiet_since: Mutex<Instant>,
+    /// a session has ended since start (for `Stop::once`)
+    session_ended: AtomicBool,
 }
 
 /// A folder another machine offered: ask it things with `Receiver::ask_folder`.
@@ -277,6 +283,9 @@ impl Receiver {
             refusal_pause: REFUSAL_PAUSE,
             extend_window: crate::settings::DEFAULT_EXTEND_WINDOW,
             guarded_wait: GUARDED_WAIT,
+            open: AtomicUsize::new(0),
+            quiet_since: Mutex::new(Instant::now()),
+            session_ended: AtomicBool::new(false),
         }
     }
 
@@ -439,6 +448,42 @@ impl Receiver {
                     eprintln!("connection from {address} ended: {reason}");
                 }
             });
+        }
+    }
+
+    /// Accept connections like `serve`, until `stop` says to stop (D-62), and say why. The
+    /// listener is polled every `TICK`, so a stop is noticed within one.
+    pub fn serve_until(
+        self: &Arc<Self>,
+        listener: TcpListener,
+        stop: Stop,
+    ) -> std::io::Result<Stopped> {
+        listener.set_nonblocking(true)?;
+        loop {
+            match listener.accept() {
+                Ok((stream, address)) => {
+                    // Accepted sockets may inherit non-blocking mode (Windows does).
+                    stream.set_nonblocking(false)?;
+                    let receiver = Arc::clone(self);
+                    std::thread::spawn(move || {
+                        if let Err(reason) = receiver.handle(stream) {
+                            eprintln!("connection from {address} ended: {reason}");
+                        }
+                    });
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    // Read in this order: a connection that ends sets `quiet_since` and
+                    // `session_ended` before it lowers `open`.
+                    let open = self.open.load(Ordering::SeqCst);
+                    let quiet_since = *lock_any(&self.quiet_since);
+                    let ended = self.session_ended.load(Ordering::SeqCst);
+                    if let Some(why) = stop_reason(stop, open, quiet_since, ended, Instant::now()) {
+                        return Ok(why);
+                    }
+                    std::thread::sleep(TICK);
+                }
+                Err(error) => return Err(error),
+            }
         }
     }
 
@@ -607,6 +652,9 @@ impl Receiver {
             |peer| self.store.is_paired(peer),
         )
         .map_err(|e| e.to_string())?;
+        // Only a paired device's connection counts as someone connected (D-62): a stranger's
+        // handshakes can't keep `receive` running.
+        let mut open = Open::new(self);
         stream
             .set_read_timeout(Some(self.receive_timeout))
             .and_then(|()| stream.set_write_timeout(Some(WRITE_TIMEOUT)))
@@ -629,6 +677,7 @@ impl Receiver {
         if let Message::Control(Control::OpenFolder { yours }) = first {
             return self.folder_connection(reader, writer, stream, peer, yours);
         }
+        open.session = true;
         let session = SessionId(self.next_session.fetch_add(1, Ordering::SeqCst));
         let (queue, outgoing) = mpsc::sync_channel::<Control>(OUTGOING_QUEUE);
         let socket = stream.try_clone().map_err(|e| e.to_string())?;
@@ -1044,6 +1093,73 @@ impl Receiver {
         self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+/// When `Receiver::serve_until` stops (D-62).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stop {
+    /// stop after this long with nobody connected; zero never does
+    pub idle: Duration,
+    /// stop once the first session has ended and nobody is connected (`receive --once`)
+    pub once: bool,
+}
+
+/// Why `serve_until` stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stopped {
+    /// nobody was connected for `Stop::idle`
+    Idle,
+    /// the first session ended (`Stop::once`)
+    Once,
+}
+
+/// Whether to stop, given how many paired devices are connected (`open`), since when nobody
+/// has been, and whether a session has ended. Never while anyone is connected: a session or a
+/// folder transfer in progress always finishes.
+pub fn stop_reason(
+    stop: Stop,
+    open: usize,
+    quiet_since: Instant,
+    session_ended: bool,
+    now: Instant,
+) -> Option<Stopped> {
+    if open > 0 {
+        None
+    } else if stop.once && session_ended {
+        Some(Stopped::Once)
+    } else if !stop.idle.is_zero() && now.saturating_duration_since(quiet_since) >= stop.idle {
+        Some(Stopped::Idle)
+    } else {
+        None
+    }
+}
+
+/// One open connection from a paired device, counted while it lives (D-62).
+struct Open<'a> {
+    receiver: &'a Receiver,
+    /// it became a session (not a folder connection)
+    session: bool,
+}
+
+impl<'a> Open<'a> {
+    fn new(receiver: &'a Receiver) -> Self {
+        receiver.open.fetch_add(1, Ordering::SeqCst);
+        Self {
+            receiver,
+            session: false,
+        }
+    }
+}
+
+impl Drop for Open<'_> {
+    fn drop(&mut self) {
+        // Before lowering `open`, so `serve_until` never sees nobody connected with an old time.
+        *lock_any(&self.receiver.quiet_since) = Instant::now();
+        if self.session {
+            self.receiver.session_ended.store(true, Ordering::SeqCst);
+        }
+        self.receiver.open.fetch_sub(1, Ordering::SeqCst);
     }
 }
 

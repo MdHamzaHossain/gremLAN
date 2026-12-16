@@ -15,7 +15,7 @@ the machine being controlled, and nothing travels unencrypted.
 > Not released yet. What has run on which machine is in
 > [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md).
 
-**375 tests pass on the Windows PC and 379 on each Linux laptop** (Fedora 44, Kali),
+**381 tests pass on the Windows PC and 385 on each Linux laptop** (Fedora 44, Kali),
 and every security rule has been broken on purpose once to see a test fail.
 
 ## Features
@@ -50,7 +50,7 @@ Then:
 |---|---|---|
 | Laptop | `gremlan pair --listen` | waits 2 minutes for the PC; asks you to compare a 6-digit code and whether the PC may ask for control |
 | PC | `gremlan pair <laptop-ip>` | shows the same code; both sides must say yes |
-| Laptop | `gremlan receive` | waits for the PC; asks "allow?" each time it connects (1 hour by default). If another device already controls the laptop, you type a code instead. Keeps waiting for the next connection after control ends; Ctrl+C stops it |
+| Laptop | `gremlan receive` | waits for the PC; asks "allow?" each time it connects (1 hour by default). If another device already controls the laptop, you type a code instead. Keeps waiting for the next connection after control ends, until 30 minutes pass with nobody connected (`receive-timeout`) or Ctrl+C; `--once` stops when the first session ends |
 | PC | `gremlan control <laptop-ip> --side right` | move past the right edge to cross; Ctrl+Alt+Shift+G comes back; Ctrl+Alt+Shift+K ends control and disconnects |
 | Either | `gremlan devices` | this device's key and the paired devices |
 | Either | `gremlan settings` | this machine's settings: `edge` (how its own screen's edges cross) and `hotkey` |
@@ -61,6 +61,7 @@ Then:
 | Either | `gremlan settings share <full path>` | the one folder paired devices may use, as each was allowed at pairing (`none` to stop) |
 | Laptop | `gremlan settings notifications off` | no desktop notifications; the terminal still says who controls this machine |
 | Laptop | `gremlan settings extend-window 30` | seconds you have to extend control after it runs out (`off`: it just ends) |
+| Laptop | `gremlan settings receive-timeout 30` | minutes `receive` waits with nobody connected before it stops (`0`: never) |
 
 `--edge` and `--hotkey` on `control` (and `--edge` on `receive`) change a setting for one run.
 

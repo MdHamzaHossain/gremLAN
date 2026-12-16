@@ -15,8 +15,9 @@ gremLAN: one mouse and keyboard across your own machines.
 Usage:
   gremlan pair --listen [--port N] [--name NAME]   wait for a device to pair (run this first)
   gremlan pair <address> [--port N] [--name NAME]  pair with a device that is listening
-  gremlan receive [--port N] [--screen WxH] [--edge E]
-                                                   Linux: let paired devices ask for control
+  gremlan receive [--port N] [--screen WxH] [--edge E] [--once]
+                                                   Linux: let paired devices ask for control;
+                                                   --once stops when the first session ends
   gremlan control <address> [--port N] [--side right|left|top|bottom] [--edge E] [--hotkey K]
                                                    Windows: control a paired laptop; --side is
                                                    where the laptop sits (default right)
@@ -39,6 +40,8 @@ Usage:
                                                    how long you may extend it (default 30)
   gremlan settings notifications on|off            desktop notifications when controlled (the
                                                    terminal lines stay)
+  gremlan settings receive-timeout <minutes>|0     receive stops after this long with nobody
+                                                   connected (default 30; 0 never stops)
   (record: press the keys and let go; Windows only. Keys look like leftctrl+leftshift.)
 
 --edge and --hotkey change the setting for one run only. While gremlan control runs, type
@@ -88,6 +91,8 @@ struct Options {
     side: String,
     edge: Option<Vec<u16>>,
     hotkey: Option<Vec<u16>>,
+    /// receive: stop when the first session ends (D-62)
+    once: bool,
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -100,6 +105,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         side: "right".into(),
         edge: None,
         hotkey: None,
+        once: false,
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -110,6 +116,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         };
         match arg.as_str() {
             "--listen" => options.listen = true,
+            "--once" => options.once = true,
             "--port" => {
                 options.port = value("--port")?
                     .parse()
@@ -305,6 +312,11 @@ fn settings_command(args: &[String]) -> Result<(), String> {
             settings::save(&dir, &current)?;
             println!("Saved. It takes effect when gremlan receive next starts.");
         }
+        [name, minutes] if name == "receive-timeout" => {
+            current.receive_timeout = settings::parse_receive_timeout(minutes)?;
+            settings::save(&dir, &current)?;
+            println!("Saved. It takes effect when gremlan receive next starts.");
+        }
         [name, seconds] if name == "extend-window" => {
             current.extend_window = settings::parse_extend_window(seconds)?;
             settings::save(&dir, &current)?;
@@ -380,6 +392,10 @@ fn settings_command(args: &[String]) -> Result<(), String> {
     println!(
         "  notifications = {}  (desktop notifications when controlled; the terminal says it anyway)",
         if current.notifications { "on" } else { "off" }
+    );
+    println!(
+        "  receive-timeout = {}  (minutes receive waits with nobody connected; 0 never stops)",
+        current.receive_timeout.as_secs() / 60
     );
     Ok(())
 }
@@ -476,7 +492,9 @@ fn receive(args: &[String]) -> Result<(), String> {
     use std::path::PathBuf;
 
     use gremlan::desktop::{self, LockWatcher};
-    use gremlan::receiver::{self, GrantPrompt, Indicator, Injector, LockState, Receiver};
+    use gremlan::receiver::{
+        self, GrantPrompt, Indicator, Injector, LockState, Receiver, Stop, Stopped,
+    };
     use gremlan_proto::Event;
     use input_injection::UinputDevice;
 
@@ -758,9 +776,20 @@ fn receive(args: &[String]) -> Result<(), String> {
         let receiver = Arc::clone(&receiver);
         move || read_terminal(&terminal, &receiver, downloads)
     });
+    let stop = Stop {
+        idle: saved.receive_timeout,
+        once: options.once,
+    };
+    let minutes = stop.idle.as_secs() / 60;
+    let stops = match (stop.once, minutes) {
+        (true, _) => "when this session ends".to_owned(),
+        (false, 0) => "never on its own (receive-timeout 0)".to_owned(),
+        (false, 1) => "after 1 minute with nobody connected".to_owned(),
+        (false, _) => format!("after {minutes} minutes with nobody connected"),
+    };
     println!(
-        "Receiving on port {} (screen {}x{}, crossing back: {}). Ctrl+C stops and releases \
-         everything.",
+        "Receiving on port {} (screen {}x{}, crossing back: {}). Stops {stops}; Ctrl+C stops \
+         at once and releases everything.",
         options.port,
         screen.0,
         screen.1,
@@ -768,7 +797,18 @@ fn receive(args: &[String]) -> Result<(), String> {
     );
     let ticking = Arc::clone(&receiver);
     std::thread::spawn(move || ticking.run_ticks());
-    receiver.serve(listener).map_err(|e| e.to_string())
+    match receiver
+        .serve_until(listener, stop)
+        .map_err(|e| e.to_string())?
+    {
+        Stopped::Idle => println!(
+            "Nobody connected for {minutes} minute{}; receive stopped (`gremlan settings \
+             receive-timeout` changes this).",
+            if minutes == 1 { "" } else { "s" }
+        ),
+        Stopped::Once => println!("The session ended; receive stopped (--once)."),
+    }
+    Ok(())
 }
 
 /// The clipboard portal, if a paired device may use this clipboard (D-36). Set up on its own

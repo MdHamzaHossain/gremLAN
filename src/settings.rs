@@ -13,6 +13,7 @@
 //! clipboard-ignore = keepass.exe, keepassxc.exe
 //! extend-window = 30                   # seconds to extend a grant that ran out; 0 = off
 //! notifications = on                   # or off: terminal lines only
+//! receive-timeout = 30                 # minutes with nobody connected; 0 = never stop
 //! ```
 //!
 //! Keys are physical keys, named as in Linux's input codes (`leftctrl`, `a`, `f5`), or `key<n>`
@@ -54,6 +55,12 @@ pub const DEFAULT_EXTEND_WINDOW: Duration = Duration::from_secs(30);
 /// Longest extend window: the PC waits, connected, all that time.
 pub const MAX_EXTEND_WINDOW: Duration = Duration::from_secs(300);
 
+/// How long `gremlan receive` waits with nobody connected before it stops (D-62).
+pub const DEFAULT_RECEIVE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+/// Longest receive timeout other than never: a week, in minutes.
+pub const MAX_RECEIVE_TIMEOUT_MINUTES: u64 = 7 * 24 * 60;
+
 /// Most apps in the ignore list, and the longest name.
 const MAX_IGNORED_APPS: usize = 32;
 const MAX_APP_NAME: usize = 260;
@@ -82,6 +89,8 @@ pub struct Settings {
     pub extend_window: Duration,
     /// desktop notifications ("Controlled by", warnings); the terminal says it either way
     pub notifications: bool,
+    /// how long `receive` waits with nobody connected before it stops (D-62); zero never stops
+    pub receive_timeout: Duration,
 }
 
 impl Default for Settings {
@@ -96,6 +105,7 @@ impl Default for Settings {
             share: None,
             extend_window: DEFAULT_EXTEND_WINDOW,
             notifications: true,
+            receive_timeout: DEFAULT_RECEIVE_TIMEOUT,
         }
     }
 }
@@ -133,6 +143,9 @@ impl Settings {
                 }
                 "clipboard-ignore" => settings.clipboard_ignore = parse_apps(value).map_err(at)?,
                 "share" => settings.share = parse_share(value).map_err(at)?,
+                "receive-timeout" => {
+                    settings.receive_timeout = parse_receive_timeout(value).map_err(at)?
+                }
                 "extend-window" => {
                     settings.extend_window = parse_extend_window(value).map_err(at)?
                 }
@@ -185,7 +198,10 @@ impl Settings {
              \n\
              # Desktop notifications when this machine is controlled; off leaves the terminal\n\
              # lines only.\n\
-             notifications = {}\n",
+             notifications = {}\n\
+             \n\
+             # Minutes gremlan receive waits with nobody connected before it stops; 0 never stops.\n\
+             receive-timeout = {}\n",
             edge_text(&self.edge),
             key_names(&self.hotkey),
             key_names(&self.kill_switch),
@@ -194,7 +210,8 @@ impl Settings {
             self.clipboard_ignore.join(", "),
             share_text(&self.share),
             self.extend_window.as_secs(),
-            if self.notifications { "on" } else { "off" }
+            if self.notifications { "on" } else { "off" },
+            self.receive_timeout.as_secs() / 60
         )
     }
 }
@@ -252,6 +269,25 @@ pub fn parse_extend_window(text: &str) -> Result<Duration, String> {
         ));
     }
     Ok(window)
+}
+
+/// The `receive-timeout` setting: whole minutes, 0 (or `never`) to
+/// `MAX_RECEIVE_TIMEOUT_MINUTES`; zero never stops.
+pub fn parse_receive_timeout(text: &str) -> Result<Duration, String> {
+    let text = text.trim();
+    let minutes = if text.eq_ignore_ascii_case("never") {
+        0
+    } else {
+        text.parse::<u64>().map_err(|_| {
+            format!("receive-timeout is a number of minutes (0 or never: no limit), not `{text}`")
+        })?
+    };
+    if minutes > MAX_RECEIVE_TIMEOUT_MINUTES {
+        return Err(format!(
+            "receive-timeout is at most {MAX_RECEIVE_TIMEOUT_MINUTES} minutes (a week); 0 never stops"
+        ));
+    }
+    Ok(Duration::from_secs(minutes * 60))
 }
 
 pub fn settings_path(dir: &Path) -> PathBuf {
