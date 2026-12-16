@@ -331,7 +331,7 @@ fn the_hotkey_crosses_whatever_the_hold_keys() {
     ));
 }
 
-/// D-58, found by Hamza 2026-12-16: while the laptop's user is asked to extend, every push at
+/// D-58, found by hand 2026-12-16: while the laptop's user is asked to extend, every push at
 /// the edge crossed, was sent back, and the cursor jumped between the screen's middle and the
 /// edge. Paused, neither the edge nor the hotkey crosses; unpaused, both do again.
 #[test]
@@ -354,7 +354,7 @@ fn a_paused_crossing_stays_here_until_unpaused() {
     ));
 }
 
-/// D-64: the PC's mouse hook still sees the mouse on Windows' lock screen (Hamza's test). While
+/// D-64: the PC's mouse hook still sees the mouse on Windows' lock screen (a hand test). While
 /// the PC is locked, input comes back here and nothing crosses, by edge or hotkey.
 #[test]
 fn a_locked_pc_brings_input_back_and_stays_here_until_unlocked() {

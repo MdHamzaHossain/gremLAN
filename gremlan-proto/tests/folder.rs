@@ -235,7 +235,7 @@ fn every_short_byte_string_decodes_or_is_refused_without_panicking() {
     }
 }
 
-/// Hamza, 2026-12-16: a hand-made message with a path too deep or too long is refused when the
+/// 2026-12-16: a hand-made message with a path too deep or too long is refused when the
 /// host decodes it, whatever the sender's own checks did.
 #[test]
 fn a_hand_made_path_too_deep_or_too_long_is_refused_when_decoded() {

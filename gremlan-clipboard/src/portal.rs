@@ -120,7 +120,7 @@ impl Clipboard for PortalClipboard {
             }
             // Nothing seen copied since this session started: the portal can only be asked, and
             // with nothing on the clipboard it answers with an error. That is "empty", not "could
-            // not be read" (Hamza, 2026-12-16).
+            // not be read" (2026-12-16).
             (Some(format), None) => self
                 .read_format(&format)
                 .ok()

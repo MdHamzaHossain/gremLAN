@@ -68,7 +68,7 @@ fn reset_forgets_held_keys() {
 const G: u16 = 34;
 
 /// A shortcut (switch hotkey, clipboard shortcut) takes its last key's press; that key's
-/// repeats and release then go nowhere, on either side (Hamza's capture_print run printed a
+/// repeats and release then go nowhere, on either side (a capture_print run printed a
 /// lone `G released` after crossing by Ctrl+Alt+Shift+G).
 #[test]
 fn a_key_taken_by_a_shortcut_is_not_sent_on_release() {

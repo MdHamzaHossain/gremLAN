@@ -123,7 +123,7 @@ pub enum FromLaptop {
 
 /// How long the PC doesn't cross after a locked laptop sent input back (D-55). The PC can't
 /// know when the laptop unlocks; without a pause, pushing at the edge crossed and bounced over
-/// and over, the cursor jumping between the screen's middle and the edge (Hamza, 2026-12-16).
+/// and over, the cursor jumping between the screen's middle and the edge (2026-12-16).
 pub const LOCKED_PAUSE: Duration = Duration::from_secs(2);
 
 /// When the PC should not cross to the laptop: while the laptop's user is asked to extend

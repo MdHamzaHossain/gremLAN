@@ -309,7 +309,7 @@ fn the_downloads_folder_is_read_from_user_dirs() {
     );
 }
 
-/// Hamza, 2026-12-16: `mkdir a/b/c` makes every missing folder on the way, like `mkdir -p`;
+/// 2026-12-16: `mkdir a/b/c` makes every missing folder on the way, like `mkdir -p`;
 /// folders already there are fine, and a file in the way is reported.
 #[test]
 fn mkdir_makes_every_missing_folder_on_the_way() {
@@ -330,7 +330,7 @@ fn mkdir_makes_every_missing_folder_on_the_way() {
     assert_eq!(log.lines().filter(|l| l.contains("made folder")).count(), 2);
 }
 
-/// D-48 (Hamza, 2026-12-16): `upload <here> <there>` works like `cp`. An existing folder there
+/// D-48 (2026-12-16): `upload <here> <there>` works like `cp`. An existing folder there
 /// gets the file inside it; otherwise <there> is the full new path (renaming allowed), with
 /// missing folders on the way made.
 #[test]
@@ -366,7 +366,7 @@ fn upload_destination_works_like_cp() {
     assert_eq!(place.read("shared/docs/proj/readme.md"), "hi");
 }
 
-/// Hamza, 2026-12-16: names and paths at the limits (a 255-byte name, a 1024-byte path) work on
+/// 2026-12-16: names and paths at the limits (a 255-byte name, a 1024-byte path) work on
 /// both systems, including a Windows path past the old 260-character limit; one byte or one
 /// folder more is refused before anything is sent.
 #[test]
@@ -413,7 +413,7 @@ fn the_longest_allowed_names_and_paths_work_and_longer_are_refused() {
     }
 }
 
-/// Hamza, 2026-12-16: in a folder sent or fetched whole, an entry whose path there would be too
+/// 2026-12-16: in a folder sent or fetched whole, an entry whose path there would be too
 /// long is skipped with a message; the rest still go.
 #[test]
 fn entries_too_long_for_a_path_are_skipped_not_fatal() {

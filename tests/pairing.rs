@@ -85,7 +85,13 @@ fn pair(laptop_answers: Answers, pc_answers: Answers, pc_name: &str) -> Outcome 
     let laptop_public = laptop_key.public();
     let laptop_thread = thread::spawn(move || {
         let mut store = TrustStore::new();
-        let result = pairing::listen(listener, &laptop_key, "T490s", &mut store, &laptop_answers);
+        let result = pairing::listen(
+            listener,
+            &laptop_key,
+            "laptop-a",
+            &mut store,
+            &laptop_answers,
+        );
         (result, store)
     });
     let mut pc_store = TrustStore::new();
@@ -109,7 +115,7 @@ fn pair(laptop_answers: Answers, pc_answers: Answers, pc_name: &str) -> Outcome 
 fn when_both_say_yes_each_saves_the_other_and_the_laptop_grants_input() {
     let outcome = pair(Answers::new(true, true), Answers::new(true, false), "PC");
     assert_eq!(outcome.laptop.unwrap().name, "PC");
-    assert_eq!(outcome.pc.unwrap().name, "T490s");
+    assert_eq!(outcome.pc.unwrap().name, "laptop-a");
 
     let pc_on_laptop = outcome.laptop_store.device(&outcome.pc_key).unwrap();
     assert_eq!(pc_on_laptop.name, "PC");
@@ -132,7 +138,7 @@ fn both_screens_show_the_same_code_and_the_other_name() {
     assert_eq!(laptop_code, pc_code);
     assert_eq!(laptop_code.len(), 6);
     assert_eq!(laptop_saw, "PC");
-    assert_eq!(pc_saw, "T490s");
+    assert_eq!(pc_saw, "laptop-a");
 }
 
 #[test]
@@ -185,7 +191,7 @@ fn a_peer_that_answers_anything_but_confirm_gets_nothing_saved() {
     let laptop = thread::spawn(move || {
         let mut store = TrustStore::new();
         let answers = Answers::new(true, true);
-        let result = pairing::listen(listener, &laptop_key, "T490s", &mut store, &answers);
+        let result = pairing::listen(listener, &laptop_key, "laptop-a", &mut store, &answers);
         (result, store)
     });
 

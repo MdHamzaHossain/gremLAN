@@ -2,7 +2,7 @@
 //!
 //! `uinput` is a kernel feature, so this works the same under GNOME Wayland, KDE and X11: the
 //! desktop sees an ordinary input device. Access needs write permission on `/dev/uinput` (on
-//! Hamza's laptops, a udev `uaccess` rule for the user at the seat).
+//! the test laptops, a udev `uaccess` rule for the user at the seat).
 //!
 //! All decisions are in `Translator`; this file only creates the device and writes. Dropping the
 //! device releases every held key and button first, then destroys it.

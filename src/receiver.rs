@@ -88,7 +88,7 @@ pub const WARN_BEFORE: Duration = Duration::from_secs(60);
 /// Longest grant or extension the user can type with a code, in minutes (8 hours).
 pub const MAX_ANSWER_MINUTES: u64 = 480;
 
-/// Tries at a code before the answer counts as no (Hamza, D-61).
+/// Tries at a code before the answer counts as no (D-61).
 pub const CODE_TRIES: u32 = 3;
 
 /// How long a question asked while another device controls this machine may pause that

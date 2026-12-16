@@ -631,7 +631,7 @@ fn receive(args: &[String]) -> Result<(), String> {
         }
 
         /// D-58: the PC's input is refused now, but it may have left text on this line before.
-        /// A code made only now is the answer, so that text can't extend control (Hamza's
+        /// A code made only now is the answer, so that text can't extend control (the maintainer's
         /// choice, over a dependency to clear the line).
         fn ask_extend(
             &self,

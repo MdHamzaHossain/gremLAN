@@ -74,14 +74,14 @@ fn the_list_survives_writing_and_reading_back() {
     store
         .pair(
             key(),
-            "Hamza's PC",
+            "the office's PC",
             Capabilities::none().with(Capability::Input),
         )
         .unwrap();
     store
         .pair(
             key(),
-            "T490s ল্যাপটপ 🐸",
+            "laptop-a ল্যাপটপ 🐸",
             Capabilities::none()
                 .with(Capability::ClipboardIn)
                 .with(Capability::FolderModify),

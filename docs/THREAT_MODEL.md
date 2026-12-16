@@ -1,7 +1,7 @@
 # Threat model
 
 Draft, 2026-12-15. Attacked by Puku (four reviews, `reviews/puku-*.md`, local only); still to be
-attacked by Hamza and Copilot before task 4 is closed.
+attacked by the maintainer and Copilot before task 4 is closed.
 
 ## In three lines
 1. **Who might lie to this machine:** any device on the same network (venue Wi-Fi, a teammate's
@@ -61,7 +61,7 @@ thread, through a queue of at most 64 messages; a PC that lets it fill is discon
 never hold up the grant clock or other PCs (`a_pc_that_stops_reading_does_not_freeze_the_laptop`).
 
 **Shared folders: what a modify-device can do.** A device allowed `folder-modify` can replace and
-delete anything in the shared folder, by Hamza's choice (D-44). Changes are logged on the host
+delete anything in the shared folder, by the maintainer's choice (D-44). Changes are logged on the host
 with who, what, when and the file's version, but old contents are not kept: keep backups of what
 matters. A program on the host itself could swap a folder for a link between the check and the
 use; that needs code already running on the host, which is outside this model.

@@ -49,7 +49,7 @@ pub const DEFAULT_CLIPBOARD_IGNORE: [&str; 4] = [
     "bitwarden.exe",
 ];
 
-/// How long, after a grant runs out, this machine's user may extend it (D-58, Hamza's default).
+/// How long, after a grant runs out, this machine's user may extend it (D-58, the maintainer's default).
 pub const DEFAULT_EXTEND_WINDOW: Duration = Duration::from_secs(30);
 
 /// Longest extend window: the PC waits, connected, all that time.

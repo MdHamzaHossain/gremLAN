@@ -75,7 +75,7 @@ Idea only, from its documentation, not its code.
 ## Platform documentation
 - Linux `uinput` (kernel documentation, https://docs.kernel.org/input/uinput.html): creating a
   virtual keyboard and mouse without root (`input-injection/src/uinput.rs`). The choice to block
-  Magic SysRq and power keys is our own, after testing on the T490s.
+  Magic SysRq and power keys is our own, after testing on the Fedora laptop.
 - systemd-logind `LockedHint` (https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html):
   reading whether the session is locked, over D-Bus (`src/desktop.rs`). Unknown counts as locked.
 - XDG user directories (`user-dirs.dirs`, https://www.freedesktop.org/wiki/Software/xdg-user-dirs/):

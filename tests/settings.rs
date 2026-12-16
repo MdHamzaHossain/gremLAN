@@ -251,7 +251,7 @@ fn a_share_line_with_a_hash_is_refused_not_cut_short() {
     assert!(Settings::from_text("# share = /x\n").is_ok());
 }
 
-/// D-58 (Hamza, 2026-12-16): the window to extend a grant that ran out is this machine's own
+/// D-58 (2026-12-16): the window to extend a grant that ran out is this machine's own
 /// setting, 30 s unless the file says otherwise; 0 or `off` never asks.
 #[test]
 fn the_extend_window_defaults_to_30_seconds_and_reads_back() {
@@ -273,7 +273,7 @@ fn the_extend_window_defaults_to_30_seconds_and_reads_back() {
     }
 }
 
-/// Hamza, 2026-12-16: notifications can be turned off; on by default.
+/// 2026-12-16: notifications can be turned off; on by default.
 #[test]
 fn notifications_default_to_on_and_can_be_turned_off() {
     assert!(Settings::default().notifications);
@@ -293,7 +293,7 @@ fn notifications_default_to_on_and_can_be_turned_off() {
     }
 }
 
-/// Hamza, 2026-12-16 (D-62): how long `receive` waits with nobody connected before it stops;
+/// 2026-12-16 (D-62): how long `receive` waits with nobody connected before it stops;
 /// 0 (or `never`) waits for ever. Minutes; 30 by default.
 #[test]
 fn the_receive_timeout_defaults_to_30_minutes_and_zero_is_never() {

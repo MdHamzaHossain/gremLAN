@@ -406,12 +406,12 @@ fn every_change_is_logged_with_its_version() {
     let mut log = ChangeLog::open(&log_at(&place)).unwrap();
     let report = path("docs/report.pdf");
     assert_eq!(
-        log.record("T490s", Change::Uploaded, &report, at(0))
+        log.record("laptop-a", Change::Uploaded, &report, at(0))
             .unwrap(),
         1
     );
     assert_eq!(
-        log.record("T490s", Change::Replaced, &report, at(1))
+        log.record("laptop-a", Change::Replaced, &report, at(1))
             .unwrap(),
         2
     );
@@ -505,7 +505,7 @@ fn a_log_past_its_limit_is_set_aside_and_a_new_one_starts() {
     let old = full.with_file_name("shared-folder.log.old");
     assert_eq!(fs::metadata(&old).unwrap().len(), 65 * 1024 * 1024);
     assert_eq!(
-        log.record("T490s", Change::Uploaded, &path("a.txt"), at(0))
+        log.record("laptop-a", Change::Uploaded, &path("a.txt"), at(0))
             .unwrap(),
         1
     );

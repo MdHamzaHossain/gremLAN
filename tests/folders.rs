@@ -120,7 +120,7 @@ fn setup(capabilities: Capabilities, host: Host, pc_allows: Capabilities) -> (La
     let pc_key = DeviceKey::generate().unwrap();
     let mut pc_store = TrustStore::new();
     pc_store
-        .pair(laptop_key.public(), "T490s", pc_allows)
+        .pair(laptop_key.public(), "laptop-a", pc_allows)
         .unwrap();
     let mut store = TrustStore::new();
     store.pair(pc_key.public(), "PC", capabilities).unwrap();
@@ -839,7 +839,7 @@ fn cancel_stops_only_the_transfer_in_use() {
         .unwrap();
     let mut pc_store = TrustStore::new();
     pc_store
-        .pair(laptop_key.public(), "T490s", with(READ))
+        .pair(laptop_key.public(), "laptop-a", with(READ))
         .unwrap();
     let receiver = Arc::new(Receiver::new(
         laptop_key,
@@ -893,7 +893,7 @@ fn cancel_stops_only_the_transfer_in_use() {
     assert!(listed.is_ok(), "PC 2's offer was cut too: {listed:?}");
 }
 
-/// D-53 (Hamza, 2026-12-16): a file downloaded on Windows carries the "came from another
+/// D-53 (2026-12-16): a file downloaded on Windows carries the "came from another
 /// computer" mark, like a browser download, so Windows warns before running it.
 #[cfg(windows)]
 #[test]

@@ -264,7 +264,7 @@ fn input_only() -> Capabilities {
 fn pc_pinning(laptop: &DeviceKey) -> Pc {
     let mut store = TrustStore::new();
     store
-        .pair(laptop.public(), "T490s", Capabilities::none())
+        .pair(laptop.public(), "laptop-a", Capabilities::none())
         .unwrap();
     Pc {
         key: DeviceKey::generate().unwrap(),
@@ -435,7 +435,7 @@ fn a_granted_pc_that_entered_moves_and_types_on_the_laptop() {
     let mut granted = connect(&laptop, &pc).unwrap();
     assert_eq!(granted.screen, (1920, 1080));
     assert_eq!(granted.seconds, 3600);
-    assert_eq!(granted.laptop_name, "T490s");
+    assert_eq!(granted.laptop_name, "laptop-a");
     send_input(&mut granted, ENTER);
     send_input(&mut granted, MOVE);
     send_input(&mut granted, KEY_A);
@@ -1125,7 +1125,7 @@ fn a_pc_without_the_input_grant_cannot_fill_the_clipboard() {
     assert!(laptop.clipboard.written().is_empty());
 }
 
-/// D-47 (Hamza, 2026-12-16): auto mode sends only a new copy. Crossing back without copying
+/// D-47 (2026-12-16): auto mode sends only a new copy. Crossing back without copying
 /// anything on the laptop leaves the PC's clipboard alone, and text that came from the PC is
 /// never sent back. Asking (the shortcut, `get`) always answers.
 #[test]
@@ -1180,7 +1180,7 @@ fn in_auto_mode_crossing_back_sends_only_a_new_copy() {
     assert_eq!(next_clipboard(&mut granted), Ok("from the PC".into()));
 }
 
-/// D-53 (Hamza, 2026-12-16): after the user says no, the same device's requests are refused
+/// D-53 (2026-12-16): after the user says no, the same device's requests are refused
 /// without asking for a while, so it can't keep the prompt up (and swallow typed commands).
 /// The tests' pause is short (`start_laptop_with`); the real one is `REFUSAL_PAUSE`.
 #[test]
@@ -1203,7 +1203,7 @@ fn after_a_no_the_device_is_not_asked_again_for_a_while() {
     assert_eq!(gremlan::receiver::REFUSAL_PAUSE, Duration::from_secs(60));
 }
 
-/// D-55 (Hamza, 2026-12-16): crossing to a locked laptop used to swallow the PC's input until
+/// D-55 (2026-12-16): crossing to a locked laptop used to swallow the PC's input until
 /// the hotkey. The laptop now answers `Locked`, so the PC takes input back; the grant stays.
 #[test]
 fn crossing_to_a_locked_laptop_tells_the_pc_and_injects_nothing() {
@@ -1422,7 +1422,7 @@ fn with_no_window_an_expired_grant_ends_at_once() {
 }
 
 /// Only the code shown with the question allows; text the PC typed before it (a bare number,
-/// half a line) doesn't. Hamza chose this over a dependency to clear the line (D-58); 4 digits
+/// half a line) doesn't. The maintainer chose this over a dependency to clear the line (D-58); 4 digits
 /// (D-61).
 #[test]
 fn only_the_fresh_code_extends() {
@@ -1460,7 +1460,7 @@ fn only_the_fresh_code_extends() {
     }
 }
 
-/// Hamza (D-61): 3 tries. A wrong code asks again; the third wrong one, or Enter alone, is no.
+/// D-61: 3 tries. A wrong code asks again; the third wrong one, or Enter alone, is no.
 #[test]
 fn the_code_gets_three_tries() {
     let answers = |lines: &[&str]| {

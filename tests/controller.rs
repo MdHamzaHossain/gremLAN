@@ -28,7 +28,7 @@ fn laptop_with(capabilities: &[Capability]) -> (PublicKey, TrustStore) {
     let allowed = capabilities
         .iter()
         .fold(Capabilities::none(), |all, c| all.with(*c));
-    store.pair(laptop, "T490s", allowed).unwrap();
+    store.pair(laptop, "laptop-a", allowed).unwrap();
     (laptop, store)
 }
 
@@ -146,7 +146,7 @@ fn the_pcs_clipboard_goes_only_to_a_laptop_with_clipboard_out_and_never_if_secre
     );
 }
 
-/// D-47 (Hamza, 2026-12-16): in auto mode (`only_new`), the PC's clipboard goes only if it is
+/// D-47 (2026-12-16): in auto mode (`only_new`), the PC's clipboard goes only if it is
 /// new: not sent before, and not just received from the laptop. The shortcut and `send`
 /// always send.
 #[test]
@@ -222,7 +222,7 @@ fn the_laptops_extending_and_new_grant_are_passed_on() {
     assert!(messages.on_message(&request, &store, None).is_err());
 }
 
-/// Hamza, 2026-12-16: pushing at the edge while the laptop won't take input made the cursor jump.
+/// 2026-12-16: pushing at the edge while the laptop won't take input made the cursor jump.
 /// The PC doesn't cross while the laptop's user is asked to extend (until the new grant), nor
 /// for a moment after a locked bounce.
 #[test]
