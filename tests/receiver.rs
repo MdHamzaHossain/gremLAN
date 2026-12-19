@@ -636,6 +636,22 @@ fn a_silent_pc_is_ended_after_the_timeout_and_keys_released() {
     drop(granted);
 }
 
+/// The desktop's dialog may wait longer than the laptop's limit for a silent session.
+#[test]
+fn a_session_stays_open_while_capture_waits_for_the_dialog() {
+    let (laptop, pc) = setup(input_only(), Some(HOUR));
+    let mut granted = connect(&laptop, &pc).unwrap();
+    let every = Duration::from_millis(100);
+    let answered = controller::keep_alive_while(&mut granted.writer, every, || {
+        std::thread::sleep(Duration::from_millis(1500)); // the limit here is 500 ms
+        "allowed"
+    });
+    assert_eq!(answered, "allowed");
+    send_input(&mut granted, ENTER);
+    send_input(&mut granted, KEY_A);
+    wait_until("key", || laptop.recorder.injected() == [KEY_A]);
+}
+
 #[test]
 fn keep_alives_keep_a_quiet_session_open() {
     let (laptop, pc) = setup(input_only(), Some(HOUR));

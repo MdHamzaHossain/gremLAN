@@ -111,6 +111,33 @@ pub fn request_control(
     })
 }
 
+/// Run `work` and keep the session alive meanwhile. Starting capture on Linux waits for someone to
+/// answer the desktop's dialog, and the laptop ends a session that says nothing for 15 s. `every`
+/// is `KEEP_ALIVE`, shorter in tests.
+pub fn keep_alive_while<T: Send>(
+    writer: &mut ChannelWriter<TcpStream>,
+    every: Duration,
+    work: impl FnOnce() -> T + Send,
+) -> T {
+    std::thread::scope(|scope| {
+        let working = scope.spawn(work);
+        let mut last = Instant::now();
+        while !working.is_finished() {
+            std::thread::sleep(Duration::from_millis(50));
+            if last.elapsed() >= every {
+                last = Instant::now();
+                // A connection that failed is noticed by the loop that comes next.
+                if let Ok(bytes) = Message::Control(Control::KeepAlive).encode() {
+                    let _ = writer.send(&bytes);
+                }
+            }
+        }
+        working
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
 /// What a message from the laptop meant, for the PC's reader thread.
 #[derive(Debug, PartialEq, Eq)]
 pub enum FromLaptop {

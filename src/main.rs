@@ -1115,7 +1115,8 @@ fn control(args: &[String]) -> Result<(), String> {
             };
             let address = resolve(host, options.port)?;
             println!("Asking {address} for control; answer on the laptop...");
-            let granted = controller::request_control(address, &key, &store)?;
+            #[cfg_attr(windows, allow(unused_mut))]
+            let mut granted = controller::request_control(address, &key, &store)?;
             let (width, height) = granted.screen;
             println!(
                 "\"{}\" granted control for {} min. Ctrl+C here (on the PC) stops.\n  \
@@ -1157,7 +1158,11 @@ fn control(args: &[String]) -> Result<(), String> {
                     .map_err(|e| e.to_string())?,
             );
             #[cfg(target_os = "linux")]
-            let capture: Box<dyn Capture> = start_portal_capture(remote, edge, hold, keys, &saved)?;
+            let capture: Box<dyn Capture> = Box::new(controller::keep_alive_while(
+                &mut granted.writer,
+                controller::KEEP_ALIVE,
+                || start_portal_capture(remote, edge, hold, keys, &saved),
+            )?);
             let name = granted.laptop_name.clone();
             let link = connect_link(ONLY, name, address, granted, &store, &clipboard, &heard_tx);
             (capture, vec![link])
@@ -1661,7 +1666,7 @@ fn start_portal_capture(
     hold: input_capture::crossing::HoldKeys,
     keys: input_capture::Shortcuts,
     saved: &settings::Settings,
-) -> Result<Box<dyn input_capture::Capture>, String> {
+) -> Result<input_capture::PortalCapture, String> {
     if !hold.exit.is_empty() {
         println!(
             "(On Linux the pointer leaves this screen on touch; the held-keys setting applies \
@@ -1681,7 +1686,7 @@ fn start_portal_capture(
         },
         move || handle.kill(),
     );
-    Ok(Box::new(capture))
+    Ok(capture)
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]

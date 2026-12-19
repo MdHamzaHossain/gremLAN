@@ -324,10 +324,11 @@ async fn run(setup: Setup, ready: &Sender<Result<(), CaptureError>>) -> Result<(
     let mut ei_events = ei_events.fuse();
     let mut ticks = StreamExt::fuse(async_io::Timer::interval(TICK));
     let mut activation_id = None;
-    let ended = loop {
+    // Every way out of the loop closes the session, which gives input back whatever else failed.
+    let reason = loop {
         let out = select! {
             signal = activated.next() => {
-                let Some(signal) = signal else { break Some("the desktop stopped capture") };
+                let Some(signal) = signal else { break "the desktop stopped capture" };
                 activation_id = signal.activation_id();
                 // With no position given, cross at the middle of the edge, as the switch hotkey
                 // does; never leave input with us undecided.
@@ -339,7 +340,7 @@ async fn run(setup: Setup, ready: &Sender<Result<(), CaptureError>>) -> Result<(
             }
             _ = deactivated.next() => logic.on_input(Input::Deactivated),
             _ = disabled.next() => {
-                break Some("the desktop ended capture (were the screens changed?); start control again");
+                break "the desktop ended capture (were the screens changed?); start control again";
             }
             event = ei_events.next() => match event {
                 Some(Ok(event)) => match input_of(&context, event) {
@@ -348,9 +349,9 @@ async fn run(setup: Setup, ready: &Sender<Result<(), CaptureError>>) -> Result<(
                 },
                 Some(Err(error)) => {
                     eprintln!("input connection: {error}");
-                    break Some("the input connection failed");
+                    break "the input connection failed";
                 }
-                None => break Some("the input connection closed"),
+                None => break "the input connection closed",
             },
             _ = ticks.next() => {
                 let mut out = Out::default();
@@ -366,20 +367,17 @@ async fn run(setup: Setup, ready: &Sender<Result<(), CaptureError>>) -> Result<(
                 out
             }
         };
-        if !perform(&ends, &portal, &session, activation_id, out).await {
-            break Some("the owner has gone");
+        if let Err(reason) = perform(&ends, &portal, &session, activation_id, out).await {
+            break reason;
         }
     };
     // Capture ended on its own: tell the laptop to let go, and the owner to stop.
-    if let Some(reason) = ended {
-        let out = logic.on_input(Input::Deactivated);
-        for event in out.events {
-            let _ = ends.events.send((ONLY, event));
-        }
-        eprintln!("Capture ended: {reason}.");
-        ends.killed.store(true, Ordering::SeqCst);
-    }
     let _ = session.close().await;
+    for event in logic.on_input(Input::Deactivated).events {
+        let _ = ends.events.send((ONLY, event));
+    }
+    eprintln!("Capture ended: {reason}.");
+    ends.killed.store(true, Ordering::SeqCst);
     Ok(())
 }
 
@@ -441,17 +439,18 @@ fn merge(into: &mut Out, more: Out) {
     }
 }
 
-/// Send the events and actions, then release if asked. False if the owner has gone.
+/// Send the events and actions, then release if asked. An error ends capture: the owner has gone,
+/// or the desktop didn't take input back, and then only ending the session surely frees it.
 async fn perform(
     ends: &Ends,
     portal: &InputCapture,
     session: &Session<InputCapture>,
     activation_id: Option<u32>,
     out: Out,
-) -> bool {
+) -> Result<(), &'static str> {
     for event in out.events {
         if ends.events.send((ONLY, event)).is_err() {
-            return false;
+            return Err("the owner has gone");
         }
     }
     for action in out.actions {
@@ -466,7 +465,8 @@ async fn perform(
             .set_cursor_position((x, y));
         if let Err(error) = portal.release(session, options).await {
             eprintln!("could not give input back to the desktop: {error}");
+            return Err("the desktop did not take input back");
         }
     }
-    true
+    Ok(())
 }
