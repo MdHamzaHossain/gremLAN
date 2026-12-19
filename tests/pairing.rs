@@ -123,7 +123,7 @@ fn when_both_say_yes_each_saves_the_other_and_the_laptop_grants_input() {
         .laptop_store
         .allows(&outcome.pc_key, Capability::Input));
 
-    // The PC pins the laptop but lets it do nothing on the PC.
+    // The PC's user said no to control: it pins the laptop but lets it do nothing there.
     assert!(outcome.pc_store.is_paired(&outcome.laptop_key));
     assert!(!outcome
         .pc_store
@@ -214,10 +214,10 @@ fn a_peer_that_answers_anything_but_confirm_gets_nothing_saved() {
 }
 
 #[test]
-fn each_side_chooses_clipboard_each_way_and_the_pc_never_grants_input() {
+fn each_side_chooses_clipboard_each_way() {
     // The laptop takes text from the PC but keeps its own; the PC shares both ways.
     let laptop = Answers::new(true, true).clipboard(true, false);
-    let pc = Answers::new(true, true).clipboard(true, true);
+    let pc = Answers::new(true, false).clipboard(true, true);
     let outcome = pair(laptop, pc, "PC");
     let (laptop_store, pc_key) = (&outcome.laptop_store, &outcome.pc_key);
     assert!(laptop_store.allows(pc_key, Capability::ClipboardIn));
@@ -225,8 +225,26 @@ fn each_side_chooses_clipboard_each_way_and_the_pc_never_grants_input() {
     let (pc_store, laptop_key) = (&outcome.pc_store, &outcome.laptop_key);
     assert!(pc_store.allows(laptop_key, Capability::ClipboardIn));
     assert!(pc_store.allows(laptop_key, Capability::ClipboardOut));
-    // Even though the PC's user said yes to everything, the connecting side gives no input.
-    assert!(!pc_store.allows(laptop_key, Capability::Input));
+}
+
+/// D-87: whichever side listened, each user decides about their own machine alone, so two
+/// machines can control each other, or only one way, with one pairing.
+#[test]
+fn each_side_decides_about_control_of_its_own_machine() {
+    for (laptop_says, pc_says) in [(true, true), (true, false), (false, true), (false, false)] {
+        let outcome = pair(
+            Answers::new(true, laptop_says),
+            Answers::new(true, pc_says),
+            "PC",
+        );
+        let pc_may = outcome
+            .laptop_store
+            .allows(&outcome.pc_key, Capability::Input);
+        let laptop_may = outcome
+            .pc_store
+            .allows(&outcome.laptop_key, Capability::Input);
+        assert_eq!((pc_may, laptop_may), (laptop_says, pc_says));
+    }
 }
 
 #[test]

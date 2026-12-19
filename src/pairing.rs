@@ -8,8 +8,8 @@
 //!    codes;
 //! 3. each side that says yes sends `Confirm`, then waits for the other's `Confirm`;
 //! 4. only when both said yes is the other device saved, with what this side's user allowed:
-//!    input (listening side only: the PC is never controlled in v1), and clipboard each way
-//!    (both sides, D-36).
+//!    input, clipboard each way (D-36) and the shared folder (D-44). Both sides are asked all of
+//!    it: any machine can control any other (D-87), but only where its own user said so.
 //!
 //! One attempt per run: any "no", mismatch, timeout or error saves nothing. The listener takes
 //! exactly one connection and closes.
@@ -29,7 +29,7 @@ pub trait PairingQuestions {
     /// Show `code` and the other device's suggested name; true if the user says the code on the
     /// other screen is the same.
     fn codes_match(&self, code: &str, their_name: &str) -> bool;
-    /// Listening side only: may this device control this machine's mouse and keyboard?
+    /// May this device control this machine's mouse and keyboard?
     fn allow_input(&self, their_name: &str) -> bool;
     /// May this device put text into this machine's clipboard?
     fn allow_clipboard_in(&self, their_name: &str) -> bool;
@@ -70,7 +70,7 @@ pub fn listen(
         .set_read_timeout(Some(PAIRING_TIMEOUT))
         .map_err(|e| e.to_string())?;
     let channel = Channel::accept(stream, key, |_| true).map_err(|e| e.to_string())?;
-    exchange(channel, my_name, store, questions, true)
+    exchange(channel, my_name, store, questions)
 }
 
 /// Connect to a device that is listening for pairing.
@@ -87,7 +87,7 @@ pub fn connect(
         .set_read_timeout(Some(PAIRING_TIMEOUT))
         .map_err(|e| e.to_string())?;
     let channel = Channel::connect(stream, key, |_| true).map_err(|e| e.to_string())?;
-    exchange(channel, my_name, store, questions, false)
+    exchange(channel, my_name, store, questions)
 }
 
 fn exchange<S: Read + Write>(
@@ -95,7 +95,6 @@ fn exchange<S: Read + Write>(
     my_name: &str,
     store: &mut TrustStore,
     questions: &dyn PairingQuestions,
-    listening: bool,
 ) -> Result<Paired, String> {
     let peer = *channel.peer();
     send(
@@ -125,7 +124,7 @@ fn exchange<S: Read + Write>(
     }
 
     let mut capabilities = Capabilities::none();
-    if listening && questions.allow_input(&their_name) {
+    if questions.allow_input(&their_name) {
         capabilities = capabilities.with(Capability::Input);
     }
     if questions.allow_clipboard_in(&their_name) {

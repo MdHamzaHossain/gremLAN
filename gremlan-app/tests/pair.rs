@@ -106,6 +106,7 @@ fn both_show_one_code_and_each_saves_only_what_it_allowed() {
     a.answer("clipboard-in", "no");
     a.answer("clipboard-out", "yes");
     a.answer("folder", "read");
+    b.answer("input", "no");
     b.answer("clipboard-in", "yes");
     b.answer("clipboard-out", "no");
     b.answer("folder", "none");

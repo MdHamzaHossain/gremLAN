@@ -178,8 +178,6 @@ Diagrams: [overview](docs/diagrams/overview.md), [pairing](docs/diagrams/pairing
   temporary file can stay behind; it is never listed and can be deleted.
 - One machine controls at a time, and the controlled ones don't talk to each other: a clipboard or
   file goes from one laptop to the other through the machine in control.
-- Pairing allows control one way only: the device that ran `pair --listen` can be controlled by the
-  other. Pairing again the other way round replaces that.
 - Controlling a Windows machine: Windows keeps other programs' input out of administrator windows,
   the lock screen and permission prompts, and nothing can press Ctrl+Alt+Del there.
 - Controlling from Linux needs GNOME with the input-capture portal, works with one machine at a

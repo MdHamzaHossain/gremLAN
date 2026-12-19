@@ -350,7 +350,7 @@ function paintPair(view: PairView, now: string): void {
     el('ul', { class: 'devices' },
       el('li', {}, el('div', { class: 'line' }, el('span', { class: 'label' }, 'This device waits'), el('button', { type: 'button', class: 'small', onclick: () => start(call('pair_listen')) }, 'Wait'))),
       el('li', {}, el('div', { class: 'line' }, el('span', { class: 'label' }, 'Connect to'), address, el('button', { type: 'button', class: 'small', onclick: connect }, 'Connect')))),
-    el('p', { class: 'note' }, 'Only the device that waits can be controlled by the other. Pairing again replaces what the other device was allowed.'));
+    el('p', { class: 'note' }, 'Each device is asked what the other may do on it. Pairing again replaces what the other device was allowed.'));
 }
 
 setInterval(() => { pollRun().catch(() => {}); pollPair().catch(() => {}); }, 400);
