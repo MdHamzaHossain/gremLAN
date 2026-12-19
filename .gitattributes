@@ -1,2 +1,5 @@
 # Shell scripts must keep LF endings or bash fails on them.
 *.sh text eol=lf
+
+# Compiled from gremlan-app/ui-src: left out of GitHub's language figures and folded in diffs.
+gremlan-app/ui/js/** linguist-generated
