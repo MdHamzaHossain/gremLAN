@@ -21,10 +21,11 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
   screens touch (laptop to laptop too), the hotkey cycles, the home key comes back, the kill switch
   disconnects them all, and typed commands take a laptop's name or `all`. The clipboard shortcut
   on the PC sends to every laptop; on a laptop it gets that laptop's, and in auto mode passes it on.
-- A Windows machine can be controlled (`gremlan receive` on Windows: input only, with the kill switch
-  hotkey and the lock-screen pause). Written and passing the automated tests; not yet tried on a second
-  Windows machine, so not listed in the README as working. The clipboard and shared folder are
-  refused on a Windows receiver for now.
+- A Windows machine can be controlled (`gremlan receive` on Windows), with the kill switch hotkey
+  and the lock-screen pause. Input was tried between two Windows machines; its clipboard, shared
+  folder and notifications are built but not yet tried between machines.
+- A Linux machine (GNOME) can control one other machine: `gremlan control <address>`, with its
+  clipboard. Built, not yet tried.
 - A window (`gremlan-app`, Windows first): Devices and Settings, calling the same core as the
   terminal. A `theme` setting (`system`, `light`, `dark`) picks its colours; the terminal ignores it.
 
@@ -34,6 +35,9 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
 - No laptop can be named `pc` or `all` in a layout.
 
 ### Fixed
+- Windows: a device that stops reading no longer holds one of `receive`'s threads for good, and
+  an offered folder waits 30 s for an answer as on Linux (it gave up after 15 s).
+- A slow disk on the other side no longer breaks a folder download after 2 s.
 - A laptop that stops reading (its `receive` suspended, say) no longer freezes `gremlan control`:
   after 5 s its sends fail and it is dropped; the others carry on.
 

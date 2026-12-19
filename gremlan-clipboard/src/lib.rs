@@ -191,7 +191,7 @@ impl Assembler {
 /// Words for a refusal, for the terminal.
 pub fn describe(reason: NoClipboard) -> &'static str {
     match reason {
-        NoClipboard::NotAllowed => "not allowed by that machine's pairing, or not built there yet (a Windows receiver has no clipboard)",
+        NoClipboard::NotAllowed => "not allowed by that machine's pairing",
         NoClipboard::Empty => "the clipboard is empty (or holds no text)",
         NoClipboard::Sensitive => "it looks like a password (marked secret or from an ignored app)",
         NoClipboard::TooLarge => "it is over 60 KB",

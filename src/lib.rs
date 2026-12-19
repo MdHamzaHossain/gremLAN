@@ -7,6 +7,9 @@ pub mod controller;
 pub mod desktop;
 pub mod folder_commands;
 pub mod multi;
+#[cfg(windows)]
+#[path = "notify_windows.rs"]
+pub mod notify;
 pub mod pairing;
 pub mod receiver;
 pub mod settings;

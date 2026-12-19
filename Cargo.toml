@@ -31,8 +31,8 @@ input-injection = { path = "input-injection" }
 zbus = { version = "6.6.0", default-features = false, features = ["proxy", "default-rt"] }
 
 [target.'cfg(windows)'.dependencies]
-# The receiver's kill switch hotkey (RegisterHotKey); the same crate the capture side uses.
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
+# The receiver's kill switch hotkey (RegisterHotKey) and notifications; the same crate the capture side uses.
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell"] }
 
 [profile.release]
 # Whole-program optimisation: drops the many copies of generic D-Bus code the clipboard portal

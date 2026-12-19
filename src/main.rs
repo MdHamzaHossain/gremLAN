@@ -367,20 +367,6 @@ fn settings_command(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// The folder a receiving machine shares. Not built for receiving on Windows yet (D-87): there
-/// it is refused here, so nothing is ever offered. The PC's own folder when it controls
-/// (`start_folder` from `control`) is unaffected.
-#[cfg(any(target_os = "linux", windows))]
-fn receive_folder(dir: &std::path::Path, saved: &settings::Settings) -> gremlan_files::Host {
-    if cfg!(windows) {
-        if saved.share.is_some() {
-            println!("Shared folder: not available when receiving on Windows yet.");
-        }
-        return gremlan_files::Host::none();
-    }
-    start_folder(dir, saved)
-}
-
 /// This machine's shared folder (D-44), if one is set and can be shared. Failing only turns
 /// the shared folder off: everything else still works.
 fn start_folder(dir: &std::path::Path, saved: &settings::Settings) -> gremlan_files::Host {
@@ -693,7 +679,11 @@ fn receive(args: &[String]) -> Result<(), String> {
     }
 
     /// The last notification's id, so the next replaces it; `None`: notifications are off.
+    #[cfg(target_os = "linux")]
     struct Shown(Option<u32>);
+    /// `None`: notifications are off.
+    #[cfg(windows)]
+    struct Shown(Option<gremlan::notify::Notifier>);
     impl Indicator for Shown {
         fn show(&mut self, controller: Option<&str>) {
             let (summary, body) = match controller {
@@ -726,17 +716,16 @@ fn receive(args: &[String]) -> Result<(), String> {
     impl Shown {
         fn tell(&mut self, summary: &str, body: &str) {
             println!("{summary}");
-            let Some(last) = self.0 else {
+            let Some(last) = &mut self.0 else {
                 return;
             };
             #[cfg(target_os = "linux")]
-            match desktop::notify(summary, body, last) {
-                Ok(id) => self.0 = Some(id),
-                Err(error) => eprintln!("(notification failed: {error})"),
-            }
-            // Windows notifications are not built yet: the terminal line above is the notice.
+            let shown = desktop::notify(summary, body, *last).map(|id| *last = id);
             #[cfg(windows)]
-            let _ = (body, last);
+            let shown = last.notify(summary, body);
+            if let Err(error) = shown {
+                eprintln!("(notification failed: {error})");
+            }
         }
     }
 
@@ -774,14 +763,19 @@ fn receive(args: &[String]) -> Result<(), String> {
         Box::new(Lock(LockWatcher::start())),
         #[cfg(windows)]
         Box::new(Lock),
+        #[cfg(target_os = "linux")]
         Box::new(Shown(saved.notifications.then_some(0))),
+        #[cfg(windows)]
+        Box::new(Shown(
+            saved.notifications.then(gremlan::notify::Notifier::start),
+        )),
     )
     .with_edge_keys(edge.clone())
     .with_extend_window(saved.extend_window)
-    .with_folder(receive_folder(&dir, &saved));
+    .with_folder(start_folder(&dir, &saved));
     if let Some(clipboard) = clipboard {
         receiver = receiver.with_clipboard(
-            clipboard,
+            Box::new(clipboard),
             saved.clipboard_auto,
             saved.clipboard_ignore.clone(),
         );
@@ -845,23 +839,19 @@ fn receive(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// The clipboard portal, if a paired device may use this clipboard (D-36). Set up on its own
-/// thread, so `receive` listens at once while GNOME's dialog waits for an answer (review
+/// The clipboard portal, if a paired device may use this clipboard (D-36), for `receive` and
+/// `control` alike. Set up on its own thread, so `receive` listens at once while GNOME's dialog waits for an answer (review
 /// 2026-12-16, Puku H-2); until then the clipboard counts as unavailable. Failing only turns
 /// the clipboard off: input still works.
 #[cfg(target_os = "linux")]
 fn start_clipboard(
     dir: &std::path::Path,
     store: &gremlan_trust::TrustStore,
-) -> Option<Box<dyn gremlan_clipboard::Clipboard>> {
+) -> Option<gremlan_clipboard::LateClipboard> {
     use gremlan_clipboard::{LateClipboard, PortalClipboard};
-    use gremlan_trust::{files, Capability, FileError};
+    use gremlan_trust::{files, FileError};
 
-    let wanted = store.devices().any(|(_, device)| {
-        device.capabilities.allows(Capability::ClipboardIn)
-            || device.capabilities.allows(Capability::ClipboardOut)
-    });
-    if !wanted {
+    if !clipboard_wanted(store) {
         return None;
     }
     let path = dir.join("clipboard-token");
@@ -891,7 +881,7 @@ fn start_clipboard(
                     // GNOME 50 never keeps a clipboard-only permission (D-39), so there this is
                     // expected.
                     None => {
-                        println!("Clipboard: the desktop will ask again next time receive starts.")
+                        println!("Clipboard: the desktop will ask again next time.")
                     }
                 }
                 arriving.arrive(Box::new(started.clipboard));
@@ -900,7 +890,7 @@ fn start_clipboard(
             Err(error) => eprintln!("Clipboard off: {error}"),
         }
     });
-    Some(Box::new(late))
+    Some(late)
 }
 
 /// The first connected display's preferred mode, from the kernel (`/sys/class/drm`). This is the
@@ -922,14 +912,30 @@ fn detect_screen() -> Option<(u32, u32)> {
     })
 }
 
-/// Windows has no clipboard backend for receiving yet (input only, D-87): none is offered.
+/// The Windows clipboard, if a paired device may use it (D-36). It needs no permission, so it is
+/// there at once.
 #[cfg(windows)]
 fn start_clipboard(
     _dir: &std::path::Path,
-    _store: &gremlan_trust::TrustStore,
-) -> Option<Box<dyn gremlan_clipboard::Clipboard>> {
-    println!("Clipboard: not available when receiving on Windows yet.");
-    None
+    store: &gremlan_trust::TrustStore,
+) -> Option<gremlan_clipboard::LateClipboard> {
+    if !clipboard_wanted(store) {
+        return None;
+    }
+    let clipboard = gremlan_clipboard::LateClipboard::default();
+    clipboard.arrive(Box::new(gremlan_clipboard::WindowsClipboard));
+    Some(clipboard)
+}
+
+/// Whether any paired device may put text in this clipboard or get it.
+#[cfg(any(target_os = "linux", windows))]
+fn clipboard_wanted(store: &gremlan_trust::TrustStore) -> bool {
+    use gremlan_trust::Capability;
+
+    store.devices().any(|(_, device)| {
+        device.capabilities.allows(Capability::ClipboardIn)
+            || device.capabilities.allows(Capability::ClipboardOut)
+    })
 }
 
 /// This PC's main screen in physical pixels.
@@ -947,7 +953,7 @@ fn receive(_args: &[String]) -> Result<(), String> {
     Err("receiving input needs Linux or Windows in this version".into())
 }
 
-// ---------------- control (Windows; Linux with one laptop, input only)
+// ---------------- control (Windows; Linux with one laptop)
 
 /// One laptop `control` is connected to.
 #[cfg(any(windows, target_os = "linux"))]
@@ -969,6 +975,14 @@ struct Link {
     relay: bool,
 }
 
+/// What this machine brings to `run_control`.
+#[cfg(any(windows, target_os = "linux"))]
+struct Ours {
+    key: gremlan_trust::DeviceKey,
+    store: gremlan_trust::TrustStore,
+    clipboard: gremlan_clipboard::LateClipboard,
+}
+
 /// What a laptop's reader thread tells the loop.
 #[cfg(any(windows, target_os = "linux"))]
 enum Heard {
@@ -988,6 +1002,7 @@ fn connect_link(
     address: SocketAddr,
     granted: gremlan::controller::Granted,
     store: &gremlan_trust::TrustStore,
+    clipboard: &gremlan_clipboard::LateClipboard,
     heard: &std::sync::mpsc::Sender<(input_capture::layout::ScreenId, Heard)>,
 ) -> Link {
     use gremlan::controller::{FromLaptop, LaptopMessages};
@@ -998,12 +1013,12 @@ fn connect_link(
     std::thread::spawn({
         let (store, name, heard) = (store.clone(), name.clone(), heard.clone());
         let (laptop, last_shared) = (granted.laptop, last_shared.clone());
+        let mut clipboard = clipboard.clone();
         move || {
             let mut messages = LaptopMessages::new(laptop).with_last_shared(last_shared);
-            let mut clipboard = own_clipboard();
             let tell = |what| heard.send((screen, what)).is_ok();
             while let Ok(bytes) = reader.receive() {
-                let told = match messages.on_message(&bytes, &store, clipboard.as_deref_mut()) {
+                let told = match messages.on_message(&bytes, &store, Some(&mut clipboard)) {
                     Ok(FromLaptop::Ended) => break,
                     Ok(FromLaptop::Locked) => tell(Heard::Locked),
                     Ok(FromLaptop::Extending) => tell(Heard::Extending),
@@ -1081,6 +1096,8 @@ fn control(args: &[String]) -> Result<(), String> {
         clipboard: Hotkey::new(&saved.clipboard_shortcut).ok_or("invalid clipboard shortcut")?,
     };
     let (heard_tx, heard) = std::sync::mpsc::channel();
+    // With nobody allowed the clipboard, an empty slot: every use is refused before reading it.
+    let clipboard = start_clipboard(&dir, &store).unwrap_or_default();
 
     let (capture, links) = match options.positional.first() {
         // One laptop, as in v1: its edge maps in proportion (`Crossing`).
@@ -1142,14 +1159,14 @@ fn control(args: &[String]) -> Result<(), String> {
             #[cfg(target_os = "linux")]
             let capture: Box<dyn Capture> = start_portal_capture(remote, edge, hold, keys, &saved)?;
             let name = granted.laptop_name.clone();
-            let link = connect_link(ONLY, name, address, granted, &store, &heard_tx);
+            let link = connect_link(ONLY, name, address, granted, &store, &clipboard, &heard_tx);
             (capture, vec![link])
         }
         // Several laptops, from the saved layout (D-78, D-80).
         #[cfg(windows)]
         None => {
             let (capture, links) =
-                control_layout(&saved, exit_keys, keys, &key, &store, &heard_tx)?;
+                control_layout(&saved, exit_keys, keys, &key, &store, &clipboard, &heard_tx)?;
             (Box::new(capture) as Box<dyn Capture>, links)
         }
         #[cfg(target_os = "linux")]
@@ -1162,7 +1179,12 @@ fn control(args: &[String]) -> Result<(), String> {
         }
     };
     drop(heard_tx);
-    run_control(capture, links, heard, key, store, saved, &dir)
+    let ours = Ours {
+        key,
+        store,
+        clipboard,
+    };
+    run_control(capture, links, heard, ours, saved, &dir)
 }
 
 /// Connect to every laptop in the saved layout, place those that answered, and start capture.
@@ -1173,6 +1195,7 @@ fn control_layout(
     keys: input_capture::Shortcuts,
     key: &gremlan_trust::DeviceKey,
     store: &gremlan_trust::TrustStore,
+    clipboard: &gremlan_clipboard::LateClipboard,
     heard: &std::sync::mpsc::Sender<(input_capture::layout::ScreenId, Heard)>,
 ) -> Result<(input_capture::WindowsCapture, Vec<Link>), String> {
     use gremlan::multi;
@@ -1233,7 +1256,9 @@ fn control_layout(
                 );
                 leave_keys[screen] = granted.edge_keys.clone();
                 let name = placement.name.clone();
-                links.push(connect_link(screen, name, address, granted, store, heard));
+                links.push(connect_link(
+                    screen, name, address, granted, store, clipboard, heard,
+                ));
             }
             // Dropping `granted` closes its connection, which ends its session there.
             Err(why) => println!("{}: left out, {why}; disconnected.", placement.name),
@@ -1274,18 +1299,15 @@ fn control_layout(
 fn clipboard_out(
     link: &Link,
     store: &gremlan_trust::TrustStore,
+    clipboard: &gremlan_clipboard::LateClipboard,
     saved: &settings::Settings,
     several: bool,
     auto: bool,
 ) -> Vec<gremlan_proto::Message> {
-    let Some(mut clipboard) = own_clipboard() else {
-        println!("Clipboard not sent: this machine's clipboard can't be shared from Linux yet.");
-        return Vec::new();
-    };
     match gremlan::controller::clipboard_to_send(
         &link.laptop,
         store,
-        &mut *clipboard,
+        &mut clipboard.clone(),
         &saved.clipboard_ignore,
         &link.last_shared,
         auto,
@@ -1319,8 +1341,7 @@ fn run_control(
     capture: Box<dyn input_capture::Capture>,
     mut links: Vec<Link>,
     heard: std::sync::mpsc::Receiver<(input_capture::layout::ScreenId, Heard)>,
-    key: gremlan_trust::DeviceKey,
-    store: gremlan_trust::TrustStore,
+    ours: Ours,
     saved: settings::Settings,
     dir: &std::path::Path,
 ) -> Result<(), String> {
@@ -1337,6 +1358,11 @@ fn run_control(
     use input_capture::walk::ONLY;
     use input_capture::Action;
 
+    let Ours {
+        key,
+        store,
+        clipboard,
+    } = ours;
     let key = Arc::new(key);
     let folder = Arc::new(start_folder(dir, &saved));
     let downloads = config::downloads_dir()?;
@@ -1428,7 +1454,9 @@ fn run_control(
                     if std::mem::take(&mut link.relay) {
                         for (j, other) in links.iter().enumerate() {
                             if j != i && !is_gone(other) {
-                                out[j].extend(clipboard_out(other, &store, &saved, several, false));
+                                out[j].extend(clipboard_out(
+                                    other, &store, &clipboard, &saved, several, false,
+                                ));
                             }
                         }
                     }
@@ -1461,7 +1489,9 @@ fn run_control(
                 Action::ShareClipboard { screen: PC } => {
                     for (i, link) in links.iter().enumerate() {
                         if !is_gone(link) {
-                            out[i].extend(clipboard_out(link, &store, &saved, several, false));
+                            out[i].extend(clipboard_out(
+                                link, &store, &clipboard, &saved, several, false,
+                            ));
                         }
                     }
                 }
@@ -1540,7 +1570,9 @@ fn run_control(
                 None => match command.to_ascii_lowercase().as_str() {
                     "send" => {
                         for &i in &targets {
-                            out[i].extend(clipboard_out(&links[i], &store, &saved, several, false));
+                            out[i].extend(clipboard_out(
+                                &links[i], &store, &clipboard, &saved, several, false,
+                            ));
                         }
                     }
                     "get" if targets.len() > 1 => {
@@ -1564,7 +1596,7 @@ fn run_control(
                             // there to paste the moment the pointer arrives.
                             if saved.clipboard_auto {
                                 out[i].extend(clipboard_out(
-                                    &links[i], &store, &saved, several, true,
+                                    &links[i], &store, &clipboard, &saved, several, true,
                                 ));
                             }
                         }
@@ -1618,17 +1650,6 @@ fn send_message(
         .encode()
         .map_err(|e| e.to_string())
         .and_then(|bytes| writer.send(&bytes).map_err(|e| e.to_string()))
-}
-
-/// The clipboard of the machine that controls: Windows has one; on Linux it isn't built yet.
-#[cfg(windows)]
-fn own_clipboard() -> Option<Box<dyn gremlan_clipboard::Clipboard>> {
-    Some(Box::new(gremlan_clipboard::WindowsClipboard))
-}
-
-#[cfg(target_os = "linux")]
-fn own_clipboard() -> Option<Box<dyn gremlan_clipboard::Clipboard>> {
-    None
 }
 
 /// Capture on Linux, through the desktop's portal (D-89). This machine's own exit keys can't
