@@ -6,58 +6,264 @@ build-time crates, with its licence files. All are compatible with GPL-3.0-or-la
 
 | Crate | Version | Licence | Built for | Files |
 |---|---|---|---|---|
+| adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | Windows | `adler2-2.0.1/` |
 | aead | 0.6.1 | MIT OR Apache-2.0 | Windows, Linux | `aead-0.6.1/` |
+| aho-corasick | 1.1.5 | Unlicense OR MIT | Windows | `aho-corasick-1.1.5/` |
+| alloc-no-stdlib | 3.0.0 | BSD-3-Clause | Windows | `alloc-no-stdlib-3.0.0/` |
+| alloc-stdlib | 0.3.0 | BSD-3-Clause | Windows | `alloc-stdlib-0.3.0/` no licence file shipped in the crate; licence from Cargo.toml|
+| anyhow | 1.0.105 | MIT OR Apache-2.0 | Windows | `anyhow-1.0.105/` |
+| ashpd | 0.14.3 | MIT | Linux | `ashpd-0.14.3/` |
+| async-io | 2.6.0 | Apache-2.0 OR MIT | Linux | `async-io-2.6.0/` |
 | async-trait | 0.1.92 | MIT OR Apache-2.0 | Linux | `async-trait-0.1.92/` |
-| bitflags | 2.13.2 | MIT OR Apache-2.0 | Linux | `bitflags-2.13.2/` |
+| autocfg | 1.5.2 | Apache-2.0 OR MIT | Linux | `autocfg-1.5.2/` |
+| base64 | 0.23.1 | MIT OR Apache-2.0 | Windows | `base64-0.23.1/` |
+| bit-set | 0.11.1 | Apache-2.0 OR MIT | Windows | `bit-set-0.11.1/` |
+| bit-vec | 0.10.2 | Apache-2.0 OR MIT | Windows | `bit-vec-0.10.2/` |
+| bitflags | 2.13.2 | MIT OR Apache-2.0 | Windows, Linux | `bitflags-2.13.2/` |
 | blake2 | 0.11.0 | MIT OR Apache-2.0 | Windows, Linux | `blake2-0.11.0/` |
 | block-buffer | 0.12.2 | MIT OR Apache-2.0 | Windows, Linux | `block-buffer-0.12.2/` |
+| brotli | 9.1.6 | BSD-3-Clause AND MIT | Windows | `brotli-9.1.6/` |
+| brotli-decompressor | 6.4.2 | BSD-3-Clause/MIT | Windows | `brotli-decompressor-6.4.2/` |
+| byteorder | 1.5.1 | Unlicense OR MIT | Windows | `byteorder-1.5.1/` |
+| bytes | 1.12.2 | MIT | Windows | `bytes-1.12.2/` |
+| camino | 1.2.6 | MIT OR Apache-2.0 | Windows | `camino-1.2.6/` |
+| cargo-platform | 0.3.3 | MIT OR Apache-2.0 | Windows | `cargo-platform-0.3.3/` |
+| cargo_metadata | 0.23.1 | MIT | Windows | `cargo_metadata-0.23.1/` |
+| cargo_toml | 1.0.1 | Apache-2.0 OR MIT | Windows | `cargo_toml-1.0.1/` |
+| cc | 1.14.0 | MIT OR Apache-2.0 | Windows | `cc-1.14.0/` |
+| cfb | 0.14.0 | MIT | Windows | `cfb-0.14.0/` |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | Windows, Linux | `cfg-if-1.0.5/` |
 | chacha20 | 0.10.2 | MIT OR Apache-2.0 | Windows, Linux | `chacha20-0.10.2/` |
 | chacha20poly1305 | 0.11.0 | Apache-2.0 OR MIT | Windows, Linux | `chacha20poly1305-0.11.0/` |
 | cipher | 0.5.2 | MIT OR Apache-2.0 | Windows, Linux | `cipher-0.5.2/` |
 | cmov | 0.5.4 | Apache-2.0 OR MIT | Windows, Linux | `cmov-0.5.4/` |
+| concurrent-queue | 2.5.0 | Apache-2.0 OR MIT | Linux | `concurrent-queue-2.5.0/` |
+| const-oid | 0.10.3 | Apache-2.0 OR MIT | Windows | `const-oid-0.10.3/` |
+| cookie | 0.18.4 | MIT OR Apache-2.0 | Windows | `cookie-0.18.4/` |
 | cpufeatures | 0.3.2 | MIT OR Apache-2.0 | Windows, Linux | `cpufeatures-0.3.2/` |
+| crc32fast | 1.5.6 | MIT OR Apache-2.0 | Windows | `crc32fast-1.5.6/` |
+| crossbeam-channel | 0.5.17 | MIT OR Apache-2.0 | Windows | `crossbeam-channel-0.5.17/` |
+| crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 | Windows, Linux | `crossbeam-utils-0.8.23/` |
 | crypto-common | 0.2.2 | MIT OR Apache-2.0 | Windows, Linux | `crypto-common-0.2.2/` |
+| cssparser | 0.38.0 | MPL-2.0 | Windows | `cssparser-0.38.0/` |
+| cssparser-macros | 0.7.1 | MPL-2.0 | Windows | `cssparser-macros-0.7.1/` |
+| ctor | 1.0.15 | Apache-2.0 OR MIT | Windows | `ctor-1.0.15/` |
 | ctutils | 0.4.9 | Apache-2.0 OR MIT | Windows, Linux | `ctutils-0.4.9/` |
 | curve25519-dalek | 5.1.0 | BSD-3-Clause | Windows, Linux | `curve25519-dalek-5.1.0/` |
 | curve25519-dalek-derive | 0.1.1 | MIT/Apache-2.0 | Windows, Linux | `curve25519-dalek-derive-0.1.1/` |
+| darling | 0.24.1 | MIT | Windows | `darling-0.24.1/` |
+| darling_core | 0.24.1 | MIT | Windows | `darling_core-0.24.1/` |
+| darling_macro | 0.24.1 | MIT | Windows | `darling_macro-0.24.1/` |
+| deranged | 0.5.9 | MIT OR Apache-2.0 | Windows | `deranged-0.5.9/` |
+| derive_more | 2.1.1 | MIT | Windows | `derive_more-2.1.1/` |
+| derive_more-impl | 2.1.1 | MIT | Windows | `derive_more-impl-2.1.1/` |
 | digest | 0.11.3 | MIT OR Apache-2.0 | Windows, Linux | `digest-0.11.3/` |
+| dirs | 7.0.0 | MIT OR Apache-2.0 | Windows | `dirs-7.0.0/` |
+| dirs-sys | 0.5.0 | MIT OR Apache-2.0 | Windows | `dirs-sys-0.5.0/` |
+| displaydoc | 0.2.7 | MIT OR Apache-2.0 | Windows | `displaydoc-0.2.7/` |
+| dom_query | 0.30.0 | MIT | Windows | `dom_query-0.30.0/` |
+| dpi | 0.1.2 | Apache-2.0 AND MIT | Windows | `dpi-0.1.2/` |
+| dtoa | 1.0.11 | MIT OR Apache-2.0 | Windows | `dtoa-1.0.11/` |
+| dtoa-short | 0.3.5 | MPL-2.0 | Windows | `dtoa-short-0.3.5/` |
+| dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | Windows | `dunce-1.0.5/` |
+| dyn-clone | 1.0.20 | MIT OR Apache-2.0 | Windows | `dyn-clone-1.0.20/` |
+| embed-resource | 3.0.12 | MIT | Windows | `embed-resource-3.0.12/` |
 | endi | 1.1.1 | MIT | Linux | `endi-1.1.1/` |
+| enumflags2 | 0.7.12 | MIT OR Apache-2.0 | Linux | `enumflags2-0.7.12/` |
+| enumflags2_derive | 0.7.12 | MIT OR Apache-2.0 | Linux | `enumflags2_derive-0.7.12/` |
+| equivalent | 1.0.3 | Apache-2.0 OR MIT | Windows | `equivalent-1.0.3/` |
+| erased-serde | 0.4.12 | MIT OR Apache-2.0 | Windows | `erased-serde-0.4.12/` |
+| fastrand | 2.5.0 | Apache-2.0 OR MIT | Windows | `fastrand-2.5.0/` |
+| fdeflate | 0.3.7 | MIT OR Apache-2.0 | Windows | `fdeflate-0.3.7/` |
+| find-msvc-tools | 0.1.18 | MIT OR Apache-2.0 | Windows | `find-msvc-tools-0.1.18/` |
+| flate2 | 1.1.11 | MIT OR Apache-2.0 | Windows | `flate2-1.1.11/` |
+| fnv | 1.0.7 | Apache-2.0 / MIT | Windows | `fnv-1.0.7/` |
+| foldhash | 0.2.0 | Zlib | Windows | `foldhash-0.2.0/` |
+| form_urlencoded | 1.2.3 | MIT OR Apache-2.0 | Windows | `form_urlencoded-1.2.3/` |
 | futures-core | 0.3.34 | MIT OR Apache-2.0 | Linux | `futures-core-0.3.34/` |
 | futures-io | 0.3.34 | MIT OR Apache-2.0 | Linux | `futures-io-0.3.34/` |
+| futures-lite | 2.7.0 | Apache-2.0 OR MIT | Linux | `futures-lite-2.7.0/` |
+| futures-macro | 0.3.34 | MIT OR Apache-2.0 | Linux | `futures-macro-0.3.34/` |
+| futures-task | 0.3.34 | MIT OR Apache-2.0 | Linux | `futures-task-0.3.34/` |
+| futures-util | 0.3.34 | MIT OR Apache-2.0 | Linux | `futures-util-0.3.34/` |
+| getrandom | 0.3.4 | MIT OR Apache-2.0 | Windows | `getrandom-0.3.4/` |
 | getrandom | 0.4.4 | MIT OR Apache-2.0 | Windows, Linux | `getrandom-0.4.4/` |
+| glob | 0.3.4 | MIT OR Apache-2.0 | Windows | `glob-0.3.4/` |
+| hashbrown | 0.17.2 | MIT OR Apache-2.0 | Windows | `hashbrown-0.17.2/` |
+| heck | 0.5.0 | MIT OR Apache-2.0 | Windows | `heck-0.5.0/` |
 | hex | 0.4.3 | MIT OR Apache-2.0 | Linux | `hex-0.4.3/` |
+| html5ever | 0.40.1 | MIT OR Apache-2.0 | Windows | `html5ever-0.40.1/` |
+| http | 1.6.0 | MIT OR Apache-2.0 | Windows | `http-1.6.0/` |
 | hybrid-array | 0.4.16 | MIT OR Apache-2.0 | Windows, Linux | `hybrid-array-0.4.16/` |
+| ico | 0.6.0 | MIT | Windows | `ico-0.6.0/` |
+| icu_collections | 2.4.0 | Unicode-3.0 | Windows | `icu_collections-2.4.0/` |
+| icu_locale_core | 2.4.0 | Unicode-3.0 | Windows | `icu_locale_core-2.4.0/` |
+| icu_normalizer | 2.4.0 | Unicode-3.0 | Windows | `icu_normalizer-2.4.0/` |
+| icu_normalizer_data | 2.4.0 | Unicode-3.0 | Windows | `icu_normalizer_data-2.4.0/` |
+| icu_properties | 2.4.0 | Unicode-3.0 | Windows | `icu_properties-2.4.0/` |
+| icu_properties_data | 2.4.0 | Unicode-3.0 | Windows | `icu_properties_data-2.4.0/` |
+| icu_provider | 2.4.0 | Unicode-3.0 | Windows | `icu_provider-2.4.0/` |
+| ident_case | 1.0.1 | MIT/Apache-2.0 | Windows | `ident_case-1.0.1/` |
+| idna | 1.1.0 | MIT OR Apache-2.0 | Windows | `idna-1.1.0/` |
+| idna_adapter | 1.2.2 | Apache-2.0 OR MIT | Windows | `idna_adapter-1.2.2/` |
+| indexmap | 2.15.0 | Apache-2.0 OR MIT | Windows | `indexmap-2.15.0/` |
+| infer | 0.22.0 | MIT | Windows | `infer-0.22.0/` |
 | inout | 0.2.6 | MIT OR Apache-2.0 | Windows, Linux | `inout-0.2.6/` |
-| libc | 0.2.191 | MIT OR Apache-2.0 | Linux | `libc-0.2.191/` |
+| itoa | 1.0.19 | MIT OR Apache-2.0 | Windows | `itoa-1.0.19/` |
+| json-patch | 5.0.0 | MIT/Apache-2.0 | Windows | `json-patch-5.0.0/` |
+| jsonptr | 0.8.2 | MIT OR Apache-2.0 | Windows | `jsonptr-0.8.2/` |
+| keyboard-types | 0.8.3 | MIT OR Apache-2.0 | Windows | `keyboard-types-0.8.3/` |
+| libc | 0.2.191 | MIT OR Apache-2.0 | Windows, Linux | `libc-0.2.191/` |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Linux | `linux-raw-sys-0.12.1/` |
+| litemap | 0.8.3 | Unicode-3.0 | Windows | `litemap-0.8.3/` |
+| lock_api | 0.4.14 | MIT OR Apache-2.0 | Windows | `lock_api-0.4.14/` |
+| log | 0.4.35 | MIT OR Apache-2.0 | Windows, Linux | `log-0.4.35/` |
+| markup5ever | 0.40.0 | MIT OR Apache-2.0 | Windows | `markup5ever-0.40.0/` |
+| memchr | 2.8.4 | Unlicense OR MIT | Windows, Linux | `memchr-2.8.4/` |
+| mime | 0.3.18 | MIT OR Apache-2.0 | Windows | `mime-0.3.18/` |
+| miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | Windows | `miniz_oxide-0.8.9/` |
+| miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | Windows | `miniz_oxide-0.9.1/` |
+| muda | 0.22.2 | Apache-2.0 OR MIT | Windows | `muda-0.22.2/` |
+| new_debug_unreachable | 1.0.6 | MIT | Windows | `new_debug_unreachable-1.0.6/` |
+| num-conv | 0.2.2 | MIT OR Apache-2.0 | Windows | `num-conv-0.2.2/` |
+| option-ext | 0.2.0 | MPL-2.0 | Windows | `option-ext-0.2.0/` |
 | ordered-stream | 0.2.0 | MIT OR Apache-2.0 | Linux | `ordered-stream-0.2.0/` |
-| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | Linux | `pin-project-lite-0.2.19/` |
+| parking | 2.2.1 | Apache-2.0 OR MIT | Linux | `parking-2.2.1/` |
+| parking_lot | 0.12.5 | MIT OR Apache-2.0 | Windows | `parking_lot-0.12.5/` |
+| parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | Windows | `parking_lot_core-0.9.12/` |
+| percent-encoding | 2.3.2 | MIT OR Apache-2.0 | Windows | `percent-encoding-2.3.2/` |
+| phf | 0.14.0 | MIT | Windows | `phf-0.14.0/` |
+| phf_codegen | 0.14.0 | MIT | Windows | `phf_codegen-0.14.0/` |
+| phf_generator | 0.14.0 | MIT | Windows | `phf_generator-0.14.0/` |
+| phf_macros | 0.14.0 | MIT | Windows | `phf_macros-0.14.0/` |
+| phf_shared | 0.14.0 | MIT | Windows | `phf_shared-0.14.0/` |
+| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | Windows, Linux | `pin-project-lite-0.2.19/` |
+| plist | 1.10.5 | MIT | Windows | `plist-1.10.5/` |
+| png | 0.18.1 | MIT OR Apache-2.0 | Windows | `png-0.18.1/` |
+| polling | 3.12.0 | Apache-2.0 OR MIT | Linux | `polling-3.12.0/` |
 | poly1305 | 0.9.1 | Apache-2.0 OR MIT | Windows, Linux | `poly1305-0.9.1/` |
+| potential_utf | 0.1.6 | Unicode-3.0 | Windows | `potential_utf-0.1.6/` |
+| powerfmt | 0.2.1 | MIT OR Apache-2.0 | Windows | `powerfmt-0.2.1/` |
+| precomputed-hash | 0.1.1 | MIT | Windows | `precomputed-hash-0.1.1/` |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | Windows, Linux | `proc-macro2-1.0.107/` |
+| quick-xml | 0.42.0 | MIT | Windows | `quick-xml-0.42.0/` |
 | quote | 1.0.47 | MIT OR Apache-2.0 | Windows, Linux | `quote-1.0.47/` |
+| raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib | Windows | `raw-window-handle-0.6.2/` |
+| regex | 1.13.2 | MIT OR Apache-2.0 | Windows | `regex-1.13.2/` |
+| regex-automata | 0.4.19 | MIT OR Apache-2.0 | Windows | `regex-automata-0.4.19/` |
+| regex-syntax | 0.8.12 | MIT OR Apache-2.0 | Windows | `regex-syntax-0.8.12/` |
+| reis | 0.7.1 | MIT | Linux | `reis-0.7.1/` |
+| rustc-hash | 2.1.5 | Apache-2.0 OR MIT | Windows | `rustc-hash-2.1.5/` |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 | Windows, Linux | `rustc_version-0.4.1/` |
 | rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Linux | `rustix-1.1.6/` |
+| same-file | 1.0.6 | Unlicense/MIT | Windows | `same-file-1.0.6/` |
+| schemars | 0.8.22 | MIT | Windows | `schemars-0.8.22/` |
+| schemars_derive | 0.8.22 | MIT | Windows | `schemars_derive-0.8.22/` |
+| scopeguard | 1.2.0 | MIT OR Apache-2.0 | Windows | `scopeguard-1.2.0/` |
+| selectors | 0.41.0 | MPL-2.0 | Windows | `selectors-0.41.0/` no licence file shipped in the crate; licence from Cargo.toml|
 | semver | 1.0.28 | MIT OR Apache-2.0 | Windows, Linux | `semver-1.0.28/` |
-| serde | 1.0.230 | MIT OR Apache-2.0 | Linux | `serde-1.0.230/` |
-| serde_core | 1.0.230 | MIT OR Apache-2.0 | Linux | `serde_core-1.0.230/` |
-| serde_derive | 1.0.230 | MIT OR Apache-2.0 | Linux | `serde_derive-1.0.230/` |
-| serde_repr | 0.1.21 | MIT OR Apache-2.0 | Linux | `serde_repr-0.1.21/` |
+| serde | 1.0.230 | MIT OR Apache-2.0 | Windows, Linux | `serde-1.0.230/` |
+| serde-untagged | 0.1.9 | MIT OR Apache-2.0 | Windows | `serde-untagged-0.1.9/` |
+| serde_core | 1.0.230 | MIT OR Apache-2.0 | Windows, Linux | `serde_core-1.0.230/` |
+| serde_derive | 1.0.230 | MIT OR Apache-2.0 | Windows, Linux | `serde_derive-1.0.230/` |
+| serde_derive_internals | 0.29.1 | MIT OR Apache-2.0 | Windows | `serde_derive_internals-0.29.1/` |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | Windows | `serde_json-1.0.157/` |
+| serde_repr | 0.1.21 | MIT OR Apache-2.0 | Windows, Linux | `serde_repr-0.1.21/` |
+| serde_spanned | 1.1.3 | MIT OR Apache-2.0 | Windows | `serde_spanned-1.1.3/` |
+| serde_with | 3.25.0 | MIT OR Apache-2.0 | Windows | `serde_with-3.25.0/` |
+| serde_with_macros | 3.25.0 | MIT OR Apache-2.0 | Windows | `serde_with_macros-3.25.0/` |
+| serialize-to-javascript | 0.1.2 | MIT OR Apache-2.0 | Windows | `serialize-to-javascript-0.1.2/` |
+| serialize-to-javascript-impl | 0.1.2 | MIT OR Apache-2.0 | Windows | `serialize-to-javascript-impl-0.1.2/` |
+| servo_arc | 0.5.0 | MIT OR Apache-2.0 | Windows | `servo_arc-0.5.0/` |
+| sha2 | 0.11.3 | MIT OR Apache-2.0 | Windows | `sha2-0.11.3/` |
+| shlex | 2.0.1 | MIT OR Apache-2.0 | Windows | `shlex-2.0.1/` |
+| simd-adler32 | 0.3.10 | MIT | Windows | `simd-adler32-0.3.10/` |
+| siphasher | 1.0.5 | MIT OR Apache-2.0 | Windows | `siphasher-1.0.5/` |
+| slab | 0.4.12 | MIT | Linux | `slab-0.4.12/` |
+| smallvec | 1.16.6 | MIT OR Apache-2.0 | Windows | `smallvec-1.16.6/` |
 | snow | 0.10.3 | Apache-2.0 OR MIT | Windows, Linux | `snow-0.10.3/` |
 | socket2 | 0.6.7 | MIT OR Apache-2.0 | Linux | `socket2-0.6.7/` |
+| stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | Windows | `stable_deref_trait-1.2.1/` |
+| static_vcruntime | 3.0.0 | MIT OR Apache-2.0 OR Zlib | Windows | `static_vcruntime-3.0.0/` |
+| string_cache | 0.11.0 | MIT OR Apache-2.0 | Windows | `string_cache-0.11.0/` |
+| string_cache_codegen | 0.11.2 | MIT OR Apache-2.0 | Windows | `string_cache_codegen-0.11.2/` |
+| strsim | 0.11.1 | MIT | Windows | `strsim-0.11.1/` |
 | subtle | 2.6.1 | BSD-3-Clause | Windows, Linux | `subtle-2.6.1/` |
 | syn | 2.0.119 | MIT OR Apache-2.0 | Windows, Linux | `syn-2.0.119/` |
-| syn | 3.0.10 | MIT OR Apache-2.0 | Linux | `syn-3.0.10/` |
+| syn | 3.0.10 | MIT OR Apache-2.0 | Windows, Linux | `syn-3.0.10/` |
+| synstructure | 0.14.0 | MIT | Windows | `synstructure-0.14.0/` |
+| tao | 0.38.0 | Apache-2.0 | Windows | `tao-0.38.0/` |
+| tauri | 2.13.1 | Apache-2.0 OR MIT | Windows | `tauri-2.13.1/` |
+| tauri-build | 2.8.1 | Apache-2.0 OR MIT | Windows | `tauri-build-2.8.1/` |
+| tauri-codegen | 2.8.1 | Apache-2.0 OR MIT | Windows | `tauri-codegen-2.8.1/` |
+| tauri-macros | 2.8.1 | Apache-2.0 OR MIT | Windows | `tauri-macros-2.8.1/` |
+| tauri-runtime | 2.13.1 | Apache-2.0 OR MIT | Windows | `tauri-runtime-2.13.1/` |
+| tauri-runtime-wry | 2.14.0 | Apache-2.0 OR MIT | Windows | `tauri-runtime-wry-2.14.0/` |
+| tauri-utils | 2.11.1 | Apache-2.0 OR MIT | Windows | `tauri-utils-2.11.1/` |
+| tauri-winres | 0.3.7 | MIT | Windows | `tauri-winres-0.3.7/` |
+| tendril | 0.5.1 | MIT OR Apache-2.0 | Windows | `tendril-0.5.1/` |
+| thiserror | 2.0.21 | MIT OR Apache-2.0 | Windows | `thiserror-2.0.21/` |
+| thiserror-impl | 2.0.21 | MIT OR Apache-2.0 | Windows | `thiserror-impl-2.0.21/` |
+| time | 0.3.55 | MIT OR Apache-2.0 | Windows | `time-0.3.55/` |
+| time-core | 0.1.9 | MIT OR Apache-2.0 | Windows | `time-core-0.1.9/` |
+| time-macros | 0.2.32 | MIT OR Apache-2.0 | Windows | `time-macros-0.2.32/` |
+| tinystr | 0.8.5 | Unicode-3.0 | Windows | `tinystr-0.8.5/` |
+| tokio | 1.54.2 | MIT | Windows | `tokio-1.54.2/` |
+| toml | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | Windows | `toml-1.2.3+spec-1.1.0/` |
+| toml_datetime | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | Windows | `toml_datetime-1.1.3+spec-1.1.0/` |
+| toml_parser | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | Windows | `toml_parser-1.1.7+spec-1.1.0/` |
+| toml_writer | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | Windows | `toml_writer-1.2.0+spec-1.1.0/` |
+| typeid | 1.0.3 | MIT OR Apache-2.0 | Windows | `typeid-1.0.3/` |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | Windows, Linux | `typenum-1.20.1/` |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | Windows, Linux | `unicode-ident-1.0.27/` |
+| unicode-segmentation | 1.14.0 | MIT OR Apache-2.0 | Windows | `unicode-segmentation-1.14.0/` |
 | universal-hash | 0.6.1 | MIT OR Apache-2.0 | Windows, Linux | `universal-hash-0.6.1/` |
-| uuid | 1.29.3 | Apache-2.0 OR MIT | Linux | `uuid-1.29.3/` |
+| url | 2.5.9 | MIT OR Apache-2.0 | Windows | `url-2.5.9/` |
+| urlpattern | 0.6.0 | MIT | Windows | `urlpattern-0.6.0/` |
+| utf8_iter | 1.1.0 | Apache-2.0 OR MIT | Windows | `utf8_iter-1.1.0/` |
+| utf_types | 1.0.0 | Apache-2.0 OR MIT | Windows | `utf_types-1.0.0/` |
+| uuid | 1.29.3 | Apache-2.0 OR MIT | Windows, Linux | `uuid-1.29.3/` |
+| version_check | 0.9.5 | MIT/Apache-2.0 | Windows | `version_check-0.9.5/` |
+| vswhom | 0.1.0 | MIT | Windows | `vswhom-0.1.0/` |
+| vswhom-sys | 0.1.3 | MIT | Windows | `vswhom-sys-0.1.3/` |
+| walkdir | 2.5.1 | Unlicense/MIT | Windows | `walkdir-2.5.1/` |
+| web-time | 1.1.0 | MIT OR Apache-2.0 | Windows | `web-time-1.1.0/` |
+| web_atoms | 0.3.0 | MIT OR Apache-2.0 | Windows | `web_atoms-0.3.0/` |
+| webview2-com | 0.39.1 | MIT | Windows | `webview2-com-0.39.1/` no licence file shipped in the crate; licence from Cargo.toml|
+| webview2-com-macros | 0.8.1 | MIT | Windows | `webview2-com-macros-0.8.1/` no licence file shipped in the crate; licence from Cargo.toml|
+| webview2-com-sys | 0.39.1 | MIT | Windows | `webview2-com-sys-0.39.1/` no licence file shipped in the crate; licence from Cargo.toml|
+| winapi-util | 0.1.11 | Unlicense OR MIT | Windows | `winapi-util-0.1.11/` |
+| window-vibrancy | 0.8.1 | Apache-2.0 OR MIT | Windows | `window-vibrancy-0.8.1/` |
+| windows | 0.62.2 | MIT OR Apache-2.0 | Windows | `windows-0.62.2/` |
+| windows-collections | 0.3.2 | MIT OR Apache-2.0 | Windows | `windows-collections-0.3.2/` |
+| windows-core | 0.62.2 | MIT OR Apache-2.0 | Windows | `windows-core-0.62.2/` |
+| windows-future | 0.3.2 | MIT OR Apache-2.0 | Windows | `windows-future-0.3.2/` |
+| windows-implement | 0.60.2 | MIT OR Apache-2.0 | Windows | `windows-implement-0.60.2/` |
+| windows-interface | 0.59.3 | MIT OR Apache-2.0 | Windows | `windows-interface-0.59.3/` |
 | windows-link | 0.101.0 | MIT OR Apache-2.0 | Windows | `windows-link-0.101.0/` |
+| windows-link | 0.2.1 | MIT OR Apache-2.0 | Windows | `windows-link-0.2.1/` |
+| windows-numerics | 0.3.1 | MIT OR Apache-2.0 | Windows | `windows-numerics-0.3.1/` |
+| windows-result | 0.4.1 | MIT OR Apache-2.0 | Windows | `windows-result-0.4.1/` |
+| windows-strings | 0.5.1 | MIT OR Apache-2.0 | Windows | `windows-strings-0.5.1/` |
 | windows-sys | 0.101.0 | MIT OR Apache-2.0 | Windows | `windows-sys-0.101.0/` |
-| winnow | 1.0.5 | MIT | Linux | `winnow-1.0.5/` |
+| windows-sys | 0.61.2 | MIT OR Apache-2.0 | Windows | `windows-sys-0.61.2/` |
+| windows-threading | 0.2.1 | MIT OR Apache-2.0 | Windows | `windows-threading-0.2.1/` |
+| windows-version | 0.1.7 | MIT OR Apache-2.0 | Windows | `windows-version-0.1.7/` |
+| winnow | 1.0.5 | MIT | Windows, Linux | `winnow-1.0.5/` |
+| winreg | 0.56.0 | MIT | Windows | `winreg-0.56.0/` |
+| writeable | 0.6.4 | Unicode-3.0 | Windows | `writeable-0.6.4/` |
+| wry | 0.58.2 | Apache-2.0 OR MIT | Windows | `wry-0.58.2/` |
+| yoke | 0.8.4 | Unicode-3.0 | Windows | `yoke-0.8.4/` |
+| yoke-derive | 0.8.4 | Unicode-3.0 | Windows | `yoke-derive-0.8.4/` |
 | zbus | 6.6.0 | MIT | Linux | `zbus-6.6.0/` |
 | zbus_macros | 6.6.0 | MIT | Linux | `zbus_macros-6.6.0/` |
 | zbus_utils | 6.2.0 | MIT | Linux | `zbus_utils-6.2.0/` |
 | zcheapstr | 1.4.0 | MIT | Linux | `zcheapstr-1.4.0/` |
+| zerofrom | 0.1.8 | Unicode-3.0 | Windows | `zerofrom-0.1.8/` |
+| zerofrom-derive | 0.1.8 | Unicode-3.0 | Windows | `zerofrom-derive-0.1.8/` |
+| zerotrie | 0.2.5 | Unicode-3.0 | Windows | `zerotrie-0.2.5/` |
+| zerovec | 0.11.9 | Unicode-3.0 | Windows | `zerovec-0.11.9/` |
+| zerovec-derive | 0.11.7 | Unicode-3.0 | Windows | `zerovec-derive-0.11.7/` |
+| zmij | 1.0.23 | MIT | Windows | `zmij-1.0.23/` |
 | zocket | 0.2.1 | MIT | Linux | `zocket-0.2.1/` |
 | zruntime | 0.2.5 | MIT | Linux | `zruntime-0.2.5/` |

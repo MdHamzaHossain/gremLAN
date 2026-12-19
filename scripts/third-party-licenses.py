@@ -22,8 +22,10 @@ PREFIXES = ("LICEN", "COPYING", "UNLICENSE", "NOTICE")
 
 def crates_for(target):
     """(name, version) of every non-workspace crate built for `target`."""
+    # The window (gremlan-app) is built for Windows only (D-83).
+    without = ["--exclude", "gremlan-app"] if "linux" in target else []
     tree = subprocess.run(
-        ["cargo", "tree", "--workspace", "--target", target, "-e", "normal,build",
+        ["cargo", "tree", "--workspace", *without, "--target", target, "-e", "normal,build",
          "--prefix", "none", "--format", "{p}"],
         cwd=ROOT, capture_output=True, text=True, check=True,
     ).stdout
