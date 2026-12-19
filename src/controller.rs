@@ -350,7 +350,9 @@ fn open_folder(
         }
     }
     send_control(&mut channel, Control::OpenFolder { yours })?;
-    stream
+    // On the channel's own handle, which `split` copies (see `Channel::get_ref`).
+    channel
+        .get_ref()
         .set_read_timeout(answer_timeout)
         .map_err(|e| e.to_string())?;
     Ok((channel, laptop, stream))

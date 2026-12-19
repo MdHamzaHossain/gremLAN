@@ -336,7 +336,7 @@ fn a_large_file_arrives_whole() {
 fn an_upload_cut_off_halfway_leaves_nothing_on_the_laptop() {
     let place = Place::new("cut-upload");
     let (laptop, pc) = setup(with(MODIFY), place.host(), Capabilities::none());
-    let (mut reader, mut writer) = raw_folder(&laptop, &pc);
+    let (mut reader, mut writer) = raw_folder(&laptop, &pc, true);
     send(
         &mut writer,
         FolderMessage::Upload {
@@ -412,7 +412,7 @@ fn a_download_cut_off_halfway_leaves_nothing_in_downloads() {
 fn an_upload_with_more_bytes_than_announced_ends_the_connection_and_keeps_nothing() {
     let place = Place::new("lie");
     let (laptop, pc) = setup(with(MODIFY), place.host(), Capabilities::none());
-    let (mut reader, mut writer) = raw_folder(&laptop, &pc);
+    let (mut reader, mut writer) = raw_folder(&laptop, &pc, true);
     send(
         &mut writer,
         FolderMessage::Upload {
@@ -443,7 +443,7 @@ fn an_upload_with_more_bytes_than_announced_ends_the_connection_and_keeps_nothin
 fn a_piece_of_a_file_nobody_announced_ends_the_connection() {
     let place = Place::new("stray");
     let (laptop, pc) = setup(with(MODIFY), place.host(), Capabilities::none());
-    let (mut reader, mut writer) = raw_folder(&laptop, &pc);
+    let (mut reader, mut writer) = raw_folder(&laptop, &pc, true);
     send(
         &mut writer,
         FolderMessage::FileData {
@@ -607,6 +607,7 @@ fn measure_upload_and_download_speed() {
 fn raw_folder(
     laptop: &Laptop,
     pc: &Pc,
+    yours: bool,
 ) -> (
     gremlan_trust::ChannelReader<TcpStream>,
     gremlan_trust::ChannelWriter<TcpStream>,
@@ -618,7 +619,7 @@ fn raw_folder(
     reader.receive().unwrap(); // EdgeKeys
     writer
         .send(
-            &Message::Control(Control::OpenFolder { yours: true })
+            &Message::Control(Control::OpenFolder { yours })
                 .encode()
                 .unwrap(),
         )
@@ -672,6 +673,26 @@ fn hostile_laptop(
         script(&mut reader, &mut writer);
     });
     (address, store)
+}
+
+/// The other machine's user may have a slow disk: an answer over an offered folder has
+/// `FOLDER_ANSWER_TIMEOUT`, not the shorter limit of a control session. On Windows a handle keeps
+/// the timeouts it was cloned with, so setting them on another handle changed nothing.
+#[test]
+fn a_slow_answer_over_an_offered_folder_is_waited_for() {
+    let (laptop, pc) = setup(Capabilities::none(), Host::none(), with(READ));
+    let (mut reader, mut writer) = raw_folder(&laptop, &pc, false);
+    wait_until("offered", || laptop.receiver.folder_offered());
+    std::thread::spawn(move || {
+        let _list = receive(&mut reader);
+        std::thread::sleep(Duration::from_millis(2500)); // the session limit here is 2 s
+        send(&mut writer, FolderMessage::ListEnd { more: false });
+        std::thread::sleep(Duration::from_secs(1));
+    });
+    let listed = laptop
+        .receiver
+        .ask_folder(|asker| asker.list(&FolderPath::root()));
+    assert_eq!(listed, Ok((Vec::new(), false)));
 }
 
 /// Puku files-2 F2, files-3 F2: a hostile host can't grow a listing without end.
@@ -735,7 +756,7 @@ fn a_slow_reader_does_not_break_a_download() {
     let place = Place::new("slow");
     fs::write(place.shared().join("big.bin"), vec![3u8; 30_000_000]).unwrap();
     let (laptop, pc) = setup(with(READ), place.host(), Capabilities::none());
-    let (mut reader, mut writer) = raw_folder(&laptop, &pc);
+    let (mut reader, mut writer) = raw_folder(&laptop, &pc, true);
     send(
         &mut writer,
         FolderMessage::Download {
@@ -778,16 +799,16 @@ fn one_device_cannot_open_folder_connections_without_end() {
         connection.0.receive().ok()
     };
     let mut open: Vec<_> = (0..gremlan::receiver::MAX_FOLDER_CONNECTIONS)
-        .map(|_| raw_folder(&laptop, &pc))
+        .map(|_| raw_folder(&laptop, &pc, true))
         .collect();
     for connection in &mut open {
         assert!(list(connection).is_some());
     }
-    let mut extra = raw_folder(&laptop, &pc);
+    let mut extra = raw_folder(&laptop, &pc, true);
     assert!(list(&mut extra).is_none(), "one too many was served");
     drop(open);
     wait_until("a connection is served again", || {
-        list(&mut raw_folder(&laptop, &pc)).is_some()
+        list(&mut raw_folder(&laptop, &pc, true)).is_some()
     });
 }
 

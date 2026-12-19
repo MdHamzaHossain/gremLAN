@@ -71,7 +71,8 @@ pub const OUTGOING_QUEUE: usize = 64;
 /// A backstop for the writer thread: a single write blocked this long fails.
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// How long this machine waits for each answer when it uses another machine's folder.
+/// How long this machine waits for each answer when it uses another machine's folder, and for
+/// the other machine to take each piece of a transfer.
 pub const FOLDER_ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// After the user refuses a device control, its requests are refused without asking for this
@@ -369,6 +370,12 @@ impl Receiver {
         peer: PublicKey,
         yours: bool,
     ) -> Result<(), String> {
+        // A transfer may meet a slow disk over there; `WRITE_TIMEOUT` is for a session's small
+        // messages (Puku files-4 F-04).
+        writer
+            .get_ref()
+            .set_write_timeout(Some(FOLDER_ANSWER_TIMEOUT))
+            .map_err(|e| e.to_string())?;
         if yours {
             let _served = {
                 let mut served = lock_any(&self.folder_served);
@@ -395,7 +402,9 @@ impl Receiver {
                 other => other,
             };
         }
-        stream
+        // On the handle that reads: on Windows each handle keeps its own timeouts.
+        reader
+            .get_ref()
             .set_read_timeout(Some(FOLDER_ANSWER_TIMEOUT))
             .map_err(|e| e.to_string())?;
         // One offer per machine: a new one replaces the last waiting one. One being used
@@ -696,9 +705,12 @@ impl Receiver {
         if self.is_killed() {
             return Err("this machine's kill switch was pressed".into());
         }
-        stream
+        // On the channel's own handle, before `split`: on Windows each handle keeps its own
+        // timeouts, so setting them on `stream` left the writing half without one.
+        let socket = channel.get_ref();
+        socket
             .set_read_timeout(Some(self.receive_timeout))
-            .and_then(|()| stream.set_write_timeout(Some(WRITE_TIMEOUT)))
+            .and_then(|()| socket.set_write_timeout(Some(WRITE_TIMEOUT)))
             .map_err(|e| e.to_string())?;
         let peer = *channel.peer();
         let (mut reader, mut writer) = channel.split().map_err(|e| e.to_string())?;
