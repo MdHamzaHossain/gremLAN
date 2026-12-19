@@ -1,8 +1,7 @@
 # Features
 
-What gremLAN does in v1, what protects it, and where each feature has been tried. A Windows PC
-controls one Linux laptop at a time (several laptops can wait at once; the PC holds one
-`control` at a time), and the machines share a clipboard and a folder each. Every command is in
+What gremLAN does, what protects it, and where each feature has been tried. One machine controls
+others, and they share a clipboard and a folder. Every command is in
 [`COMMANDS.md`](COMMANDS.md). Every claim here has a test or a cell in
 [`TEST_MATRIX.md`](TEST_MATRIX.md); the rules that protect you are in
 [`THREAT_MODEL.md`](THREAT_MODEL.md).
@@ -14,13 +13,13 @@ the machine are in the matrix.
 
 ## Safety, first
 
-- **Every rule is enforced on the machine being controlled**, at the protocol layer. The PC
-  cannot skip a check by being modified, because no check runs on the PC.
+- **The receiving machine enforces every rule**, at the protocol layer. A changed controller
+  can't skip a check, because the check doesn't run there.
 - **Nothing travels unencrypted.** Noise XX with pinned device keys: a device is known only by the
-  key its handshake proved, and the PC checks the laptop's key before revealing its own.
-- **Pairing alone allows nothing.** Input needs the permission *and* a grant from the laptop's
+  key its handshake proved, and the connecting machine checks the other's key before revealing its own.
+- **Pairing alone allows nothing.** Input needs the permission *and* a grant from the receiving
   user for this connection.
-- **Fail closed.** If the laptop can't tell whether it is locked, it counts as locked. A silent
+- **Fail closed.** If the receiver can't tell whether it is locked, it counts as locked. A silent
   connection is ended after 15 seconds and every held key is released.
 - **Each rule is tested to allow, to deny, and to fail when deliberately broken.**
 
@@ -31,7 +30,7 @@ the machine are in the matrix.
 | Pairing by a 6-digit code compared on both screens | Both sides must say yes. Tested PC <-> Fedora. |
 | Pinned device keys | Unknown keys are refused before any message is read. |
 | Separate permissions per device | Input; clipboard in; clipboard out; shared folder (none, read or modify). Changed by pairing again. |
-| Connect by IP address | There is no discovery in v1; this is the only way. |
+| Connect by IP address | There is no discovery; this is the only way. |
 
 ## Mouse and keyboard (PC controls the laptop)
 
@@ -100,10 +99,8 @@ that owns the folder.
 | A Linux laptop controls one other machine (`gremlan control <address>`) | Through GNOME's input-capture portal: GNOME asks to allow it, and asks again for the clipboard if a paired device may use it. The pointer leaves on touch (held keys apply only on Windows), and the kill switch and clipboard shortcut are the desktop's own while the pointer is at home. Several laptops need Windows. Not yet tried |
 | The desktop window (`gremlan-app`, Windows) | Runs `gremlan control` as a child process and types the terminal's own lines into it, so it decides nothing (D-84). Home: start, stop, the output, a command line. Pair: the same code and questions as `gremlan pair`. Clipboard: send to each laptop, or to all. Folder: list, download, upload, upload to all. Devices: paired devices and what each may do. Settings: simple or everything, the theme, and hotkeys recorded by pressing them. Home, Devices and Settings tried on the PC; Pair, Clipboard, Folder and recording not yet |
 
-## Not in v1
+## Not included
 
-- The laptop controlling the PC, and laptops controlling each other. The PC is the hub in v1;
-  v2 aims for links that are each one-way, with no host and no server.
 - Finding devices on the network by themselves.
 - macOS, X11-specific testing, screen sharing and chat.
 - Two `gremlan control` at once on one PC (both would grab the mouse).

@@ -1,21 +1,22 @@
 # Commands
 
 Every command gremLAN has. The same list is printed by `gremlan` with no arguments. Where each
-runs: **PC** is Windows, **Laptop** is Linux, **Either** runs on both.
+runs: **Either** means Windows and Linux. "PC" and "laptop" below mean the machine that controls
+and the machine being controlled.
 
-## The five commands
+## The commands
 
 | Command | Runs on | What it does |
 |---|---|---|
 | `gremlan pair --listen [--port N] [--name NAME]` | Either | Waits up to 2 minutes for another device to pair. Run this first. |
 | `gremlan pair <address> [--port N] [--name NAME]` | Either | Pairs with a device that is listening. |
-| `gremlan receive [--port N] [--screen WxH] [--edge E] [--once]` | Laptop | Lets paired devices ask for control, and serves the clipboard and shared folder. |
-| `gremlan control <address> [--port N] [--side S] [--edge E] [--hotkey K]` | PC | Controls a paired laptop. |
+| `gremlan receive [--port N] [--screen WxH] [--edge E] [--once]` | Either | Lets paired devices ask for control, and serves the clipboard and shared folder. |
+| `gremlan control <address> [--port N] [--side S] [--edge E] [--hotkey K]` | Either | Controls a paired machine. Linux needs GNOME and takes one address. |
 | `gremlan devices` | Either | Shows this device's key, where its files are, and the paired devices. |
 | `gremlan settings ...` | Either | Shows or changes this machine's settings (below). |
 | `gremlan --version` | Either | Prints the version. |
 
-The default port is 4250 (TCP). It must be reachable on the laptop.
+The default port is 4250 (TCP). It must be reachable on the machine being controlled.
 
 ### Pairing
 
@@ -152,8 +153,8 @@ keys and let go.
 | `settings edge auto\|<keys>\|record` | `auto` | Crossing out of this machine's screen: on touch, or only while the keys are held. |
 | `settings hotkey <keys>\|record` | Ctrl+Alt+Shift+G | The switch hotkey. |
 | `settings killswitch <keys>\|record` | Ctrl+Alt+Shift+K | The kill switch. It must differ from the hotkey by at least one key each way. |
-| `settings layout '<entry>; ...'\|none` | none | Where each laptop's screen sits (D-80): `name@address right\|left\|above\|below [of <earlier name>] [+/-pixels]`, e.g. `laptop-a@192.0.2.11 right; laptop-b@192.0.2.12 right of laptop-a +100`. Saved now, used once multi-device lands. |
-| `settings home <keys>\|record` | Ctrl+Alt+Shift+H | Back to the PC in one press, for several laptops (D-79; saved now, used once multi-device lands). Must differ from the other shortcuts. |
+| `settings layout '<entry>; ...'\|none` | none | Where each laptop's screen sits (D-80): `name@address right\|left\|above\|below [of <earlier name>] [+/-pixels]`, e.g. `laptop-a@192.0.2.11 right; laptop-b@192.0.2.12 right of laptop-a +100`. Used by `control` with no address. |
+| `settings home <keys>\|record` | Ctrl+Alt+Shift+H | Back to the PC in one press, for several laptops (D-79). Must differ from the other shortcuts. |
 | `settings clipboard manual\|auto` | `manual` | `auto` also shares the clipboard on crossing, only when something new was copied. |
 | `settings clipboard-shortcut <keys>\|record` | Ctrl+Alt+Shift+C | Sends the clipboard of the machine the pointer is on; in `receive`, this machine's. |
 | `settings clipboard-ignore <a.exe, b.exe>` | KeePass, KeePassXC, 1Password, Bitwarden | Programs whose copies never leave this machine. |

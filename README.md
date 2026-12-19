@@ -125,16 +125,16 @@ scripts/test-linux.sh user@laptop                           # cross-build, run o
 ## How it works
 
 ```
-PC (Windows)                                          Laptop (Linux)
-low-level hooks -> edge crossing -> encode  ==Noise==> pinned key? -> decode -> input gate -> uinput
-                                            encrypted  (handshake)              |
-                                            TCP 4250                   capability, grant for
-                                                                       this session, not locked,
-                                                                       Enter first, rate limit
+controller                                            receiver
+capture -> edge crossing -> encode  ==Noise==> pinned key? -> decode -> input gate -> type
+                                    encrypted  (handshake)              |
+                                    TCP 4250                   capability, grant for
+                                                               this session, not locked,
+                                                               Enter first, rate limit
 ```
 
-The laptop decides everything about its own input. The PC cannot skip a check by being modified,
-because no check runs on the PC.
+The receiver decides everything about its own input. A changed controller can't skip a check,
+because the check doesn't run there.
 
 ```
 gremlan-proto/     the wire format: input events and control messages, strictly validated
@@ -144,7 +144,7 @@ gremlan-trust/     Noise channel, device keys, paired-device list, the input gat
 gremlan-clipboard/ clipboard rules, Windows clipboard, Linux clipboard portal
 gremlan-files/     the shared folder: serving it, using another machine's, the change log
 gremlan-app/       the desktop window (Tauri), a wrapper around the terminal commands
-src/               pairing, the laptop receiver, the PC side, GNOME lock state (D-Bus)
+src/               pairing, the receiver, the controller, GNOME lock state (D-Bus)
 docs/              threat model, test matrix, style reference
 ```
 
