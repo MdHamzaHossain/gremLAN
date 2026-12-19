@@ -80,7 +80,7 @@ Keys while it runs:
 | Ctrl+Alt+Shift+G | Switches between the PC and the laptop. Always brings input back. |
 | Ctrl+Alt+Shift+H | Back to the PC at once. |
 | Ctrl+Alt+Shift+K | **Kill switch.** Input back at once, the connection closes, `control` exits. The laptop must allow again. |
-| Ctrl+Alt+Shift+C | Shares the clipboard of the machine the pointer is on. |
+| Ctrl+Alt+Shift+C | Sends the clipboard of the machine the pointer is on to the other one. |
 
 (Those are the defaults; each can be changed with `settings`.)
 
@@ -101,7 +101,7 @@ the reason; the rest are controlled. Tested by hand with two laptops (see the te
 
 Typed commands may start with a layout name or `all`: `laptop-b ls docs`, `all send`,
 `all upload report.pdf`. Without one they go to the laptop the pointer is on or was last on
-(D-81); `get` takes one laptop's clipboard, so it needs one laptop.
+(D-81).
 
 ## Typing commands while `control` or `receive` runs
 
@@ -119,7 +119,10 @@ These work on both sides. Type them in the terminal where gremLAN is running.
 | Command | What happens |
 |---|---|
 | `send` | Sends this machine's clipboard text to the other one. |
-| `get` | Asks for the other machine's clipboard (typed on the PC). |
+| Ctrl+Alt+Shift+C on the keyboard of a machine running `receive` (the `clipboard-shortcut` setting) | The same as `send`, while gremLAN shares this clipboard with at least one paired device. GNOME may ask once to allow it, together with the kill switch. Not yet tried by hand. |
+
+There is no command to fetch the other machine's clipboard: send it from there, or turn on
+`clipboard auto`, which brings a new copy over on crossing.
 
 ### The other machine's shared folder
 
@@ -152,7 +155,7 @@ keys and let go.
 | `settings layout '<entry>; ...'\|none` | none | Where each laptop's screen sits (D-80): `name@address right\|left\|above\|below [of <earlier name>] [+/-pixels]`, e.g. `laptop-a@192.0.2.11 right; laptop-b@192.0.2.12 right of laptop-a +100`. Saved now, used once multi-device lands. |
 | `settings home <keys>\|record` | Ctrl+Alt+Shift+H | Back to the PC in one press, for several laptops (D-79; saved now, used once multi-device lands). Must differ from the other shortcuts. |
 | `settings clipboard manual\|auto` | `manual` | `auto` also shares the clipboard on crossing, only when something new was copied. |
-| `settings clipboard-shortcut <keys>\|record` | Ctrl+Alt+Shift+C | Shares the clipboard of the machine the pointer is on. |
+| `settings clipboard-shortcut <keys>\|record` | Ctrl+Alt+Shift+C | Sends the clipboard of the machine the pointer is on; in `receive`, this machine's. |
 | `settings clipboard-ignore <a.exe, b.exe>` | KeePass, KeePassXC, 1Password, Bitwarden | Programs whose copies never leave this machine. |
 | `settings share <full folder path>\|none` | `none` | The one folder paired devices may use, as each was allowed at pairing. |
 | `settings extend-window <seconds>\|off` | 30 | Laptop: how long you have to extend control after it runs out (at most 300; `off`: it just ends). |

@@ -6,6 +6,7 @@ pub mod controller;
 #[cfg(target_os = "linux")]
 pub mod desktop;
 pub mod folder_commands;
+pub mod hotkey;
 pub mod multi;
 #[cfg(windows)]
 #[path = "notify_windows.rs"]

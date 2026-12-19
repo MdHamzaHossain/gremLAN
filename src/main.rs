@@ -38,8 +38,9 @@ Usage:
                                                    right of laptop-a +100'
   gremlan settings clipboard manual|auto           auto also shares the clipboard on crossing
   gremlan settings clipboard-shortcut <keys>|record
-                                                   shares the clipboard of the machine the
-                                                   pointer is on
+                                                   sends the clipboard of the machine the
+                                                   pointer is on; also works on the keyboard
+                                                   of a machine running receive
   gremlan settings clipboard-ignore <a.exe, b.exe> programs whose copies never leave
   gremlan settings share <folder>|none            the one folder paired devices may use, as
                                                    each was allowed at pairing
@@ -52,9 +53,9 @@ Usage:
   (record: press the keys and let go; Windows only. Keys look like leftctrl+leftshift.)
 
 --edge and --hotkey change the setting for one run only. While gremlan control runs, type
-`send` (the PC's clipboard to the laptop) or `get` (the laptop's to the PC). With several
-laptops, start a command with a layout name or `all` (`laptop-b get`, `all send`); without one
-it goes to the laptop the pointer is on or was last on.
+`send` (this machine's clipboard to the other; `receive` takes it too). With several laptops,
+start a command with a layout name or `all` (`laptop-b send`, `all send`); without one it goes to
+the laptop the pointer is on or was last on.
 
 While gremlan control or receive runs, the other machine's shared folder: `ls [path]`,
 `download <path> [folder here]`, `upload [--replace] <file or folder> [there]`,
@@ -333,7 +334,7 @@ fn settings_command(args: &[String]) -> Result<(), String> {
         }
     );
     println!(
-        "  clipboard-shortcut = {}  (shares the clipboard of the machine the pointer is on)",
+        "  clipboard-shortcut = {}  (sends the clipboard of the machine the pointer is on)",
         settings::key_names(&current.clipboard_shortcut)
     );
     println!(
@@ -460,6 +461,7 @@ fn receive(args: &[String]) -> Result<(), String> {
 
     #[cfg(target_os = "linux")]
     use gremlan::desktop::{self, LockWatcher};
+    use gremlan::hotkey::Hotkey;
     use gremlan::receiver::{
         self, GrantPrompt, Indicator, Injector, LockState, Receiver, Stop, Stopped,
     };
@@ -537,6 +539,14 @@ fn receive(args: &[String]) -> Result<(), String> {
         }
     }
 
+    /// `send`, typed or by hotkey: to every connected device allowed to have it, with the
+    /// result for each in the terminal.
+    fn send_clipboard(receiver: &Receiver) {
+        for line in receiver.send_clipboard_to_all() {
+            println!("{line}");
+        }
+    }
+
     fn read_terminal(terminal: &Terminal, receiver: &Arc<Receiver>, downloads: PathBuf) {
         use gremlan::folder_commands::{self, FolderCommand};
 
@@ -583,10 +593,7 @@ fn receive(args: &[String]) -> Result<(), String> {
                     });
                 }
                 None => match line.as_str() {
-                    "send" => receiver
-                        .send_clipboard_to_all()
-                        .iter()
-                        .for_each(|line| println!("{line}")),
+                    "send" => send_clipboard(receiver),
                     "" => {}
                     other => println!(
                         "unknown command `{other}`: `send` sends this clipboard; `kill` \
@@ -773,6 +780,7 @@ fn receive(args: &[String]) -> Result<(), String> {
     .with_edge_keys(edge.clone())
     .with_extend_window(saved.extend_window)
     .with_folder(start_folder(&dir, &saved));
+    let shares_clipboard = clipboard.is_some();
     if let Some(clipboard) = clipboard {
         receiver = receiver.with_clipboard(
             Box::new(clipboard),
@@ -782,25 +790,42 @@ fn receive(args: &[String]) -> Result<(), String> {
     }
     let receiver = Arc::new(receiver);
     let downloads = config::downloads_dir()?;
+    let send_hotkey = shares_clipboard.then(|| {
+        let receiver = Arc::clone(&receiver);
+        Hotkey {
+            id: "send-clipboard",
+            description: "gremLAN: send this clipboard to the machine in control",
+            trigger: settings::portal_trigger(&saved.clipboard_shortcut),
+            ready: Box::new(|bound| match bound {
+                Ok(keys) => println!("Clipboard hotkey: {keys} sends this clipboard."),
+                Err(why) => println!("No clipboard hotkey ({why}); type `send` instead."),
+            }),
+            pressed: gremlan::hotkey::in_background(move || send_clipboard(&receiver)),
+        }
+    });
     std::thread::spawn({
         let receiver = Arc::clone(&receiver);
         move || read_terminal(&terminal, &receiver, downloads)
     });
-    // The kill switch's hotkey (D-73): the desktop may ask once to allow it.
-    gremlan::shortcut::watch_kill_switch(
-        settings::portal_trigger(&saved.kill_switch),
-        |bound| match bound {
+    // The kill switch's hotkey (D-73) and the clipboard's (D-98): the desktop may ask once to
+    // allow them.
+    let kill_switch = Hotkey {
+        id: "kill-switch",
+        description: "gremLAN kill switch: disconnect everyone and stop receiving",
+        trigger: settings::portal_trigger(&saved.kill_switch),
+        ready: Box::new(|bound| match bound {
             Ok(keys) => println!("Kill switch hotkey: {keys}."),
             Err(why) => println!("No kill switch hotkey ({why}); type `kill` instead."),
-        },
-        {
+        }),
+        pressed: {
             let receiver = Arc::clone(&receiver);
-            move || {
+            Box::new(move || {
                 receiver.kill();
                 println!("Kill switch pressed: everyone disconnected.");
-            }
+            })
         },
-    );
+    };
+    gremlan::shortcut::watch(std::iter::once(kill_switch).chain(send_hotkey).collect());
     let stop = Stop {
         idle: saved.receive_timeout,
         once: options.once,
@@ -1125,8 +1150,8 @@ fn control(args: &[String]) -> Result<(), String> {
                  either way: {}\n  \
                  back here at once: {}\n  \
                  kill switch (end and disconnect): {}\n  \
-                 clipboard: {} (shares the clipboard of the machine the pointer is on), \
-                 or type `send` / `get` here{}",
+                 clipboard: {} (sends the clipboard of the machine the pointer is on), \
+                 or type `send` here{}",
                 granted.laptop_name,
                 granted.seconds / 60,
                 options.side,
@@ -1277,7 +1302,7 @@ fn control_layout(
          out of this PC: {}\n  \
          next laptop: {}; back here at once: {}\n  \
          kill switch (every laptop disconnects): {}\n  \
-         clipboard: {} sends this PC's to every laptop; on a laptop, gets that laptop's{}\n  \
+         clipboard: {} sends this PC's to every laptop; on a laptop, sends that laptop's here{}\n  \
          commands: start with a name or `all` (`laptop-b ls`, `all send`); without one, they \
          go to the laptop the pointer is on or was last on",
         links.len(),
@@ -1391,7 +1416,7 @@ fn run_control(
         });
     }
 
-    // Commands typed in this terminal: `send`, `get`, and the folder commands.
+    // Commands typed in this terminal: `send` and the folder commands.
     let (typed_tx, typed) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
         for line in std::io::stdin().lines().map_while(Result::ok) {
@@ -1580,12 +1605,8 @@ fn run_control(
                             ));
                         }
                     }
-                    "get" if targets.len() > 1 => {
-                        println!("`get` takes one laptop's clipboard: start it with a name.")
-                    }
-                    "get" => out[targets[0]].push(Message::Control(Control::ClipboardRequest)),
                     other => println!(
-                        "unknown command `{other}`: `send`, `get`; {}",
+                        "unknown command `{other}`: `send` sends this clipboard; {}",
                         folder_commands::HELP
                     ),
                 },
@@ -1678,14 +1699,16 @@ fn start_portal_capture(
         .map_err(|e| e.to_string())?;
     // While input is still here the desktop has the keys, so its own shortcut is the kill switch.
     let handle = capture.kill_handle();
-    gremlan::shortcut::watch_kill_switch(
-        settings::portal_trigger(&saved.kill_switch),
-        |bound| match bound {
+    gremlan::shortcut::watch(vec![gremlan::hotkey::Hotkey {
+        id: "kill-switch",
+        description: "gremLAN kill switch: disconnect and stop controlling",
+        trigger: settings::portal_trigger(&saved.kill_switch),
+        ready: Box::new(|bound| match bound {
             Ok(keys) => println!("Kill switch here: {keys}."),
             Err(why) => println!("No kill switch hotkey here ({why}); Ctrl+C stops control."),
-        },
-        move || handle.kill(),
-    );
+        }),
+        pressed: Box::new(move || handle.kill()),
+    }]);
     Ok(capture)
 }
 

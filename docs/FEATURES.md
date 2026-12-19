@@ -60,10 +60,10 @@ the machine are in the matrix.
 
 | Feature | Notes |
 |---|---|
-| Text, both ways | Shortcut (Ctrl+Alt+Shift+C) on the PC, `send` and `get` in the terminal. Tested PC <-> Fedora. |
+| Text, both ways | Shortcut (Ctrl+Alt+Shift+C) on the PC, or `send` in either terminal. Tested PC <-> Fedora. The same shortcut on the laptop's own keyboard sends its clipboard; not yet tried by hand. |
 | Automatic mode | `settings clipboard auto`: shares on crossing, only when something new was copied. Tested. |
 | Secrets stay put | A copy marked secret by a password manager is never sent, and a per-app ignore list covers the rest (`clipboard-ignore`). Tested on the PC and with KeePassXC on the laptop. |
-| With several laptops (D-82) | The shortcut on the PC sends its clipboard to every laptop; on a laptop it brings that laptop's to the PC, and in automatic mode passes it on to the others. `all send`, `laptop-b get`. Each laptop still checks its own permission. `all send` and `laptop-b get` tested by hand. |
+| With several laptops (D-82) | The shortcut on the PC sends its clipboard to every laptop; on a laptop it brings that laptop's to the PC, and in automatic mode passes it on to the others. `all send` sends to each. Each laptop still checks its own permission. `all send` tested by hand. |
 | Size cap | A very large clipboard is refused, not truncated. |
 | A permission per direction | Set at pairing. On GNOME the laptop asks permission each time `receive` starts. |
 
@@ -98,7 +98,7 @@ that owns the folder.
 |---|---|
 | The PC controls a Windows machine (`gremlan receive` on Windows) | Pointer, clicks, scroll, typing and special keys: tested PC -> Windows, 2026-12-16. Its clipboard, its shared folder and the "Controlled by" notification use the same rules as on Linux; built, not yet tried between machines. Windows blocks input into administrator windows, the lock screen and permission prompts. The kill switch and the lock pause are not yet tried |
 | A Linux laptop controls one other machine (`gremlan control <address>`) | Through GNOME's input-capture portal: GNOME asks to allow it, and asks again for the clipboard if a paired device may use it. The pointer leaves on touch (held keys apply only on Windows), and the kill switch is the desktop's own shortcut while the pointer is at home. Several laptops need Windows. Not yet tried |
-| The desktop window (`gremlan-app`, Windows) | Runs `gremlan control` as a child process and types the terminal's own lines into it, so it decides nothing (D-84). Home: start, stop, the output, a command line. Pair: the same code and questions as `gremlan pair`. Clipboard: send to or get from each laptop, send to all. Folder: list, download, upload, upload to all. Devices: paired devices and what each may do. Settings: simple or everything, the theme, and hotkeys recorded by pressing them. Home, Devices and Settings tried on the PC; Pair, Clipboard, Folder and recording not yet |
+| The desktop window (`gremlan-app`, Windows) | Runs `gremlan control` as a child process and types the terminal's own lines into it, so it decides nothing (D-84). Home: start, stop, the output, a command line. Pair: the same code and questions as `gremlan pair`. Clipboard: send to each laptop, or to all. Folder: list, download, upload, upload to all. Devices: paired devices and what each may do. Settings: simple or everything, the theme, and hotkeys recorded by pressing them. Home, Devices and Settings tried on the PC; Pair, Clipboard, Folder and recording not yet |
 
 ## Not in v1
 

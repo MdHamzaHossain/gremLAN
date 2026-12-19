@@ -84,7 +84,8 @@ pub enum Control {
     /// either way: the next piece of the text announced by `ClipboardStart` (1 to
     /// `MAX_CLIPBOARD_CHUNK` bytes; UTF-8 is checked once the text is whole)
     ClipboardData { bytes: Vec<u8> },
-    /// either way: please send me your clipboard
+    /// either way: please send me your clipboard. Sent when the clipboard shortcut is pressed
+    /// with the pointer on the other machine (its keys are read here); there is no command for it
     ClipboardRequest,
     /// either way: no clipboard text was sent, and why
     NoClipboard { reason: NoClipboard },

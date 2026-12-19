@@ -20,7 +20,7 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
 - `gremlan control` with no address controls every laptop in the saved layout: crossing where
   screens touch (laptop to laptop too), the hotkey cycles, the home key comes back, the kill switch
   disconnects them all, and typed commands take a laptop's name or `all`. The clipboard shortcut
-  on the PC sends to every laptop; on a laptop it gets that laptop's, and in auto mode passes it on.
+  on the PC sends to every laptop; on a laptop it sends that laptop's to the PC, and in auto mode passes it on.
 - A Windows machine can be controlled (`gremlan receive` on Windows), with the kill switch hotkey
   and the lock-screen pause. Input was tried between two Windows machines; its clipboard, shared
   folder and notifications are built but not yet tried between machines.
@@ -28,15 +28,22 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
   clipboard. Built, not yet tried.
 - A window (`gremlan-app`, Windows first): Devices and Settings, calling the same core as the
   terminal. A `theme` setting (`system`, `light`, `dark`) picks its colours; the terminal ignores it.
+- The clipboard shortcut also works on the keyboard of a machine running `receive`: it sends that
+  machine's clipboard, like typing `send`. Tested automatically on Windows; not yet tried by hand.
 - The window can pair devices (the same code and questions as `gremlan pair`) and record hotkeys by
   pressing them. Tested automatically; not yet tried between machines.
 
 ### Changed
+- Pairing asks each side what the other may do on it, control included. Before, only the side that
+  ran `pair --listen` was asked about control, so two machines couldn't control each other.
 - Connecting to a machine on another gremLAN protocol version, which was always refused, now says to
   update both.
 - `gremlan control <address>` (one laptop) runs through the same loop as several; it behaves as
   before, and the home key works there too.
 - No laptop can be named `pc` or `all` in a layout.
+
+### Removed
+- The `get` command and the window's Get button. Send from the other machine, or use `clipboard auto`.
 
 ### Fixed
 - Controlling from Linux: the other machine no longer disconnects while GNOME's dialog waits, and

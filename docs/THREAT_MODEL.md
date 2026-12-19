@@ -157,7 +157,11 @@ breaks caught (pin check off, frame check off, channel continuing after a failur
   connect or be asked, and input on an old connection injects nothing
   (`the_kill_switch_disconnects_everyone_and_stops_receive`, `after_the_kill_switch_nothing_more_gets_in`).
   It only reduces access, so it can't be abused by a PC that types the keys. The hotkey comes from the
-  desktop's portal, not a keyboard read. **Limit:** the hotkey is untested by hand; without a portal
+  desktop's portal (on Windows, `RegisterHotKey`), not a keyboard read. The clipboard hotkey beside it
+  does what `send` does: only devices allowed `clipboard-out` get the text, never while locked, and it
+  runs on its own thread so it can't delay the kill switch (`tests/hotkey.rs`,
+  `each_hotkey_runs_only_its_own_action`). A device in control could press it, as it could type `send`;
+  the text still goes only to allowed devices. **Limit:** the hotkey is untested by hand; without a portal
   only the terminal's `kill` works.
 - Several laptops (D-78 to D-82): each laptop is its own session with its own grant, checked by
   that laptop as before; laptops never connect to each other, and the PC routes. Moving laptop to

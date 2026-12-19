@@ -1,13 +1,14 @@
-//! The kill switch's hotkey on the laptop (D-73), through the desktop's global shortcuts portal
+//! This machine's own hotkeys (kill switch D-73, clipboard D-98), through the desktop's global
+//! shortcuts portal
 //! (`org.freedesktop.portal.GlobalShortcuts`, GNOME 48 and later; both laptops have version 1).
 //! On Wayland a program can't watch the keyboard itself, so the desktop does it and sends
 //! `Activated` when the keys are pressed. The desktop may ask the user once to allow the
 //! shortcut, and the user may pick other keys there.
 //!
-//! The hotkey can only disconnect, so a press can't give anything away: keys typed by a
-//! controlling PC arrive through uinput like any keyboard, but the PC never forwards its own
-//! kill switch (`Ownership::taken`, D-65), and a PC that typed these keys would only be cutting
-//! itself off.
+//! Keys typed by a controlling PC arrive through uinput like any keyboard, so it could press
+//! these too. The PC never forwards its own kill switch (`Ownership::taken`, D-65), and one that
+//! typed it would only cut itself off; the clipboard hotkey sends only to devices allowed to
+//! receive this clipboard.
 
 use std::collections::HashMap;
 use std::pin::Pin;
@@ -17,40 +18,48 @@ use zbus::export::futures_core::Stream;
 use zbus::proxy::SignalStream;
 use zbus::{block_on, Connection, OwnedObjectPath, OwnedVariant, Proxy, Variant};
 
+use crate::hotkey::Hotkey;
+
 const DEST: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 const SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
 
-/// The one shortcut gremLAN asks for.
-const KILL_SWITCH: &str = "kill-switch";
+/// A hotkey's id, description and preferred keys.
+type Wanted = (&'static str, &'static str, Option<String>);
+type Pressed = (&'static str, Box<dyn Fn() + Send>);
+type Ready = Box<dyn FnOnce(Result<String, String>) + Send>;
+type Shortcuts = Vec<(String, HashMap<String, OwnedVariant>)>;
 
-/// Ask the desktop for the kill switch hotkey (`trigger`, from `settings::portal_trigger`, is
-/// only a preference) and call `pressed` each time it is pressed, on a thread of its own.
-/// `ready` is called once: `Ok` with the keys the desktop bound, or `Err` with why there is no
-/// hotkey (the terminal's `kill` still works).
-pub fn watch_kill_switch(
-    trigger: Option<String>,
-    ready: impl FnOnce(Result<String, String>) + Send + 'static,
-    pressed: impl Fn() + Send + 'static,
-) {
+/// Ask the desktop for `hotkeys`, all in one dialog, and call each one's `pressed` when it is
+/// pressed, on one thread of their own. Each `ready` is called once: `Ok` with the keys the
+/// desktop bound, or `Err` with why there is no hotkey (the terminal's commands still work).
+pub fn watch(hotkeys: Vec<Hotkey>) {
     let spawned = std::thread::Builder::new()
         .name("gremlan-hotkey".into())
         .spawn(move || {
-            let mut ready = Some(ready);
-            let result = block_on(run(trigger.as_deref(), &mut ready, &pressed));
-            if let (Err(error), Some(ready)) = (result, ready.take()) {
-                ready(Err(error.to_string()));
+            let mut waiting = Vec::new();
+            let mut wanted = Vec::new();
+            let mut pressed = Vec::new();
+            for hotkey in hotkeys {
+                waiting.push((hotkey.id, hotkey.ready));
+                wanted.push((hotkey.id, hotkey.description, hotkey.trigger));
+                pressed.push((hotkey.id, hotkey.pressed));
+            }
+            if let Err(error) = block_on(run(&wanted, &mut waiting, &pressed)) {
+                for (_, ready) in waiting {
+                    ready(Err(error.to_string()));
+                }
             }
         });
     if let Err(error) = spawned {
-        eprintln!("no kill switch hotkey: {error}");
+        eprintln!("no hotkeys: {error}");
     }
 }
 
 async fn run(
-    trigger: Option<&str>,
-    ready: &mut Option<impl FnOnce(Result<String, String>)>,
-    pressed: &impl Fn(),
+    wanted: &[Wanted],
+    ready: &mut Vec<(&'static str, Ready)>,
+    pressed: &[Pressed],
 ) -> zbus::Result<()> {
     let connection = Connection::session().await?;
     let shortcuts = Proxy::new(&connection, DEST, PATH, SHORTCUTS).await?;
@@ -78,26 +87,26 @@ async fn run(
 
     let handle = token();
     let mut waiting = subscribe(&connection, &handle).await?;
-    let mut wanted: HashMap<&str, Variant<'_>> = HashMap::new();
-    wanted.insert(
-        "description",
-        Variant::from("gremLAN kill switch: disconnect everyone and stop receiving"),
-    );
-    if let Some(trigger) = trigger {
-        wanted.insert("preferred_trigger", Variant::from(trigger));
-    }
+    let asked: Vec<(&str, HashMap<&str, Variant<'_>>)> = wanted
+        .iter()
+        .map(|(id, description, trigger)| {
+            let mut details = HashMap::from([("description", Variant::from(*description))]);
+            if let Some(trigger) = trigger {
+                details.insert("preferred_trigger", Variant::from(trigger.as_str()));
+            }
+            (*id, details)
+        })
+        .collect();
     let mut options: HashMap<&str, Variant<'_>> = HashMap::new();
     options.insert("handle_token", Variant::from(handle.as_str()));
     let _: OwnedObjectPath = shortcuts
-        .call(
-            "BindShortcuts",
-            &(&session, vec![(KILL_SWITCH, wanted)], "", options),
-        )
+        .call("BindShortcuts", &(&session, asked, "", options))
         .await?;
     let results = answer(&mut waiting, "BindShortcuts").await?;
-    let bound = bound_keys(&results).unwrap_or_else(|| "as set in the desktop".into());
-    if let Some(ready) = ready.take() {
-        ready(Ok(bound));
+    for (id, ready) in ready.drain(..) {
+        ready(Ok(
+            bound_keys(&results, id).unwrap_or_else(|| "as set in the desktop".into())
+        ));
     }
 
     while let Some(message) = next(&mut presses).await {
@@ -108,18 +117,20 @@ async fn run(
         else {
             continue; // one bad signal doesn't stop the hotkey
         };
-        if from == session && id == KILL_SWITCH {
+        if from != session {
+            continue;
+        }
+        for (_, pressed) in pressed.iter().filter(|(ours, _)| *ours == id) {
             pressed();
         }
     }
-    Err(failure("the desktop stopped sending the hotkey"))
+    Err(failure("the desktop stopped sending the hotkeys"))
 }
 
-/// The keys the desktop says it bound (`trigger_description`), if it says.
-fn bound_keys(results: &HashMap<String, OwnedVariant>) -> Option<String> {
-    let bound: Vec<(String, HashMap<String, OwnedVariant>)> =
-        results.get("shortcuts")?.clone().try_into().ok()?;
-    let (_, details) = bound.into_iter().find(|(id, _)| id == KILL_SWITCH)?;
+/// The keys the desktop says it bound for `wanted` (`trigger_description`), if it says.
+fn bound_keys(results: &HashMap<String, OwnedVariant>, wanted: &str) -> Option<String> {
+    let bound: Shortcuts = results.get("shortcuts")?.clone().try_into().ok()?;
+    let (_, details) = bound.into_iter().find(|(id, _)| id == wanted)?;
     let text: String = details
         .get("trigger_description")?
         .clone()

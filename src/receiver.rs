@@ -1324,7 +1324,8 @@ fn queue(state: &State, session: SessionId, control: Control) {
 /// Why the clipboard is being sent, which decides who hears about a refusal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sending {
-    /// the PC asked (`ClipboardRequest`): it gets the reason; needs the grant
+    /// the shortcut, pressed on the PC's keyboard with the pointer here (`ClipboardRequest`):
+    /// the PC gets the reason; needs the grant
     Asked,
     /// auto mode, the PC crossed back: a refusal is printed here; needs the grant
     OnLeave,

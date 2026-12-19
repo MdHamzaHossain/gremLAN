@@ -1,17 +1,21 @@
-//! The receiver's kill switch hotkey on Windows (D-73), with `RegisterHotKey`.
+//! This machine's own hotkeys on Windows (kill switch D-73, clipboard D-98), with
+//! `RegisterHotKey`.
 //!
 //! Same shape as the Linux `shortcut` module: the trigger is the text `settings::portal_trigger`
 //! makes (`CTRL+ALT+SHIFT+K`), `ready` is told once whether the hotkey is bound, and `pressed`
 //! runs on every press. Windows lets any program register a hotkey, so there is no dialog; if
-//! another program already holds the keys, `ready` says so and the terminal's `kill` still works.
+//! another program already holds the keys, `ready` says so, the other hotkeys still work, and so
+//! do the terminal's commands.
+
+use crate::hotkey::Hotkey;
 
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
 
-/// The id of our one hotkey, for `RegisterHotKey`.
-const HOTKEY_ID: i32 = 0x6772;
+/// The id of the first hotkey, for `RegisterHotKey`; the next ones count up from it.
+pub const FIRST_ID: i32 = 0x6772;
 
 /// Modifier flags and virtual-key code for a trigger like `CTRL+ALT+SHIFT+K`, or `None` if the
 /// text is not one gremLAN makes (a modifier or two, then one letter, digit or F-key).
@@ -46,40 +50,55 @@ fn virtual_key(name: &str) -> Option<u32> {
     }
 }
 
-/// Register the kill switch hotkey and call `pressed` each time it is pressed, on a thread of
-/// its own. `ready` is called once, with the keys or with why there is no hotkey.
-pub fn watch_kill_switch(
-    trigger: Option<String>,
-    ready: impl FnOnce(Result<String, String>) + Send + 'static,
-    pressed: impl Fn() + Send + 'static,
-) {
+/// Register `hotkeys` and call each one's `pressed` when it is pressed, on one thread of their
+/// own. Each `ready` is called once, with the keys or with why there is no hotkey.
+pub fn watch(hotkeys: Vec<Hotkey>) {
     let spawned = std::thread::Builder::new()
         .name("gremlan-hotkey".into())
         .spawn(move || {
-            let Some(text) = trigger else {
-                return ready(Err("these keys can't be a hotkey here".into()));
-            };
-            let Some((modifiers, key)) = parse_trigger(&text) else {
-                return ready(Err(format!("`{text}` can't be a hotkey here")));
-            };
-            // SAFETY: registers for this thread's message queue, which the loop below reads.
-            if unsafe { RegisterHotKey(std::ptr::null_mut(), HOTKEY_ID, modifiers, key) } == 0 {
-                return ready(Err("another program already uses those keys".into()));
+            let mut bound = Vec::new();
+            for (id, hotkey) in (FIRST_ID..).zip(hotkeys) {
+                let result = register(id, hotkey.trigger);
+                if result.is_ok() {
+                    bound.push((id, hotkey.pressed));
+                }
+                (hotkey.ready)(result);
             }
-            ready(Ok(text));
+            if bound.is_empty() {
+                return;
+            }
             // SAFETY: `message` is a valid out-pointer; the loop ends when the thread's queue
             // is closed (GetMessageW returns 0 or -1).
             unsafe {
                 let mut message: MSG = std::mem::zeroed();
                 while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
-                    if message.message == WM_HOTKEY && message.wParam == HOTKEY_ID as usize {
-                        pressed();
+                    if message.message != WM_HOTKEY {
+                        continue;
+                    }
+                    for (id, pressed) in &bound {
+                        if message.wParam == *id as usize {
+                            pressed();
+                        }
                     }
                 }
-                UnregisterHotKey(std::ptr::null_mut(), HOTKEY_ID);
+                for (id, _) in &bound {
+                    UnregisterHotKey(std::ptr::null_mut(), *id);
+                }
             }
         });
     if let Err(error) = spawned {
-        eprintln!("no kill switch hotkey: {error}");
+        eprintln!("no hotkeys: {error}");
     }
+}
+
+/// Register one hotkey for this thread's message queue; gives back the keys.
+fn register(id: i32, trigger: Option<String>) -> Result<String, String> {
+    let text = trigger.ok_or("these keys can't be a hotkey here")?;
+    let (modifiers, key) =
+        parse_trigger(&text).ok_or_else(|| format!("`{text}` can't be a hotkey here"))?;
+    // SAFETY: no pointers; `watch` reads this thread's queue.
+    if unsafe { RegisterHotKey(std::ptr::null_mut(), id, modifiers, key) } == 0 {
+        return Err("another program already uses those keys".into());
+    }
+    Ok(text)
 }

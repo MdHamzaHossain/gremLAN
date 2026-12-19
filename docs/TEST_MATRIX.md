@@ -1,7 +1,7 @@
 # Test matrix
 
 Each cell is `tested` (with date), `failing` or `not yet tried`. A feature is done only when its
-cells have run on real machines. Updated 2026-12-19.
+cells have run on real machines. Updated 2026-12-20.
 
 Machines: PC = Windows 11 Pro. Fedora = a laptop with Fedora Workstation, GNOME on Wayland.
 Ubuntu = a second laptop with Ubuntu, GNOME on Wayland. Desktop details were reported by hand; not yet re-checked by command.
@@ -48,7 +48,7 @@ the docs (`FEATURES.md`) just don't repeat the gap.
 | Pairing and pinned keys | tested 2026-12-15: same code on both screens; each saved the other's key; the Fedora laptop allows the PC input, the PC allows the Fedora laptop nothing; both lists `0600`/owner-only | not yet tried | tested 2026-12-16: `pair --listen` / `pair 192.0.2.12`, codes matched (by hand) | port 4250: Fedora's FedoraWorkstation zone allows TCP 1025-65535 |
 | Capability refused by receiver | tested 2026-12-16: the PC (no folder access given to the laptop) refused ls, download, upload, mkdir and delete as not allowed (self-test program); earlier: a clipboard-only device refused control | not yet tried | not yet tried | the laptop refusing a read-only PC's change is untried |
 | Clipboard portal on the laptop (probe, not gremLAN itself) | tested 2026-12-16, GNOME 50.6: RemoteDesktop v2 session with no devices (`types 0`) + Clipboard v1; after the maintainer allowed the dialog: read (32 bytes), write (pasted "gremLAN portal probe"), new copy noticed (`SelectionOwnerChanged`, not owner) | — | not yet tried | probe removed afterwards |
-| Clipboard text: shortcut both ways, `send`/`get` on the PC | tested 2026-12-16 PC -> Fedora (re-paired with clipboard both ways, GNOME dialog allowed) | — | tested 2026-12-16: both ways (by hand) | |
+| Clipboard text: shortcut both ways, `send`/`get` on the PC (`get` removed 2026-12-20) | tested 2026-12-16 PC -> Fedora (re-paired with clipboard both ways, GNOME dialog allowed) | — | tested 2026-12-16: both ways (by hand) | |
 | Clipboard `send` on the laptop | tested 2026-12-16 after the fix in `09e94a2` (failed before: os error 11, non-blocking pipe) | — | not yet tried | |
 | Clipboard auto mode (sent on crossing, both ways) | tested 2026-12-16 (`clipboard = auto` on both) | tested 2026-12-16 | not yet tried | |
 | Secret-marked copy refused on the PC (shortcut prints "Clipboard not sent") | tested 2026-12-16 with a test program setting the Windows mark | n/a | not yet tried | |
@@ -71,6 +71,7 @@ the docs (`FEATURES.md`) just don't repeat the gap.
 | Shared folder speed over the LAN | tested 2026-12-16: 200 MB up 17.8 s, down 17.2 s (about 11 MB/s) | tested 2026-12-16 | not yet tried | loopback: 59 MB/s up, 83 MB/s down; the LAN link sets the pace |
 | Manual connect by IP | tested 2026-12-15 and after: every real run used `gremlan pair <ip>` and `gremlan control <ip>` (192.0.2.11); there is no discovery, so it is the only way to connect | tested (serving) | tested 2026-12-16: `control 192.0.2.12` (by hand) | a blocked discovery can't matter: none exists in v1 |
 | PC controls a Windows machine (the Fedora laptop, booted into Windows): crossing, pointer, click, scroll, typing, special keys, crossing back | tested 2026-12-16 (Windows 11 to Windows, by hand: "they all work") | | | v2 (D-87). Not yet tried: the kill switch hotkey on either side, the lock-screen pause, Ctrl+Alt+Del and administrator windows |
+| The clipboard shortcut on the receiving machine's own keyboard (sends its clipboard) | not yet tried (automated tests 2026-12-20, Windows) | — | not yet tried | |
 | A Windows receiver's clipboard (both ways), shared folder and notifications | not yet tried | | | v2. Built 2026-12-19; refused on purpose until then |
 | A Linux machine controls another machine (Linux capture), clipboard included | not yet tried | | | v2 (D-88): the InputCapture portal was proven by a throwaway spike on the Fedora laptop (D-89); the module is built and has not run on a desktop yet |
 

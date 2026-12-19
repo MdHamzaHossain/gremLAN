@@ -14,7 +14,7 @@ const SETTINGS = [
     ['theme', 'Window colours', ['system', 'light', 'dark'], 'system follows Windows. Only this window uses it.', true],
     ['share', 'Shared folder', 'text', 'The one folder paired devices may use, as each was allowed when pairing. none shares nothing.', true],
     ['edge', 'Crossing out of this screen', 'text', 'auto crosses on touch, or keys that must be held, like leftctrl.', false],
-    ['clipboard-shortcut', 'Clipboard shortcut', 'keys', 'Shares the clipboard of the machine the pointer is on.', false],
+    ['clipboard-shortcut', 'Clipboard shortcut', 'keys', 'Sends the clipboard of the machine the pointer is on.', false],
     ['clipboard-ignore', 'Programs whose copies never leave', 'text', 'File names, comma-separated.', false],
     ['notifications', 'Notifications on this machine', ['on', 'off'], 'Only matters when this machine is controlled.', false],
     ['extend-window', 'Seconds to extend control', 'text', 'After a grant runs out; 0 never asks. Set on the laptop.', false],
@@ -223,9 +223,9 @@ async function drawClipboard(screen) {
     const names = await laptopNames();
     const shortcut = (state.values['clipboard-shortcut'] || '').split('+').filter(Boolean);
     const rows = names.length
-        ? names.map((n) => el('li', {}, el('div', { class: 'line' }, el('span', { class: 'label' }, n), cmd('Send to ' + n, n + ' send'), cmd('Get', n + ' get'))))
-        : [el('li', {}, el('div', { class: 'line' }, el('span', { class: 'label' }, 'The laptop'), cmd('Send', 'send'), cmd('Get', 'get')))];
-    screen.replaceChildren(el('div', { class: 'head' }, el('h2', {}, 'Clipboard')), idleNote(), el('ul', { class: 'devices' }, rows), names.length > 1 ? el('div', { class: 'actions' }, cmd('Send to all (' + names.length + ' laptops)', 'all send', 'big')) : '', el('p', { class: 'hint' }, 'The shortcut ', ...shortcut.map((k) => el('span', { class: 'k' }, k)), ' shares the clipboard of the machine the pointer is on: from this PC to every laptop, from a laptop to this PC.'), logBox('clipboard', 'Clipboard messages'));
+        ? names.map((n) => el('li', {}, el('div', { class: 'line' }, el('span', { class: 'label' }, n), cmd('Send', n + ' send'))))
+        : [el('li', {}, el('div', { class: 'line' }, el('span', { class: 'label' }, 'The laptop'), cmd('Send', 'send')))];
+    screen.replaceChildren(el('div', { class: 'head' }, el('h2', {}, 'Clipboard')), idleNote(), el('ul', { class: 'devices' }, rows), names.length > 1 ? el('div', { class: 'actions' }, cmd('Send to all (' + names.length + ' laptops)', 'all send', 'big')) : '', el('p', { class: 'hint' }, 'The shortcut ', ...shortcut.map((k) => el('span', { class: 'k' }, k)), ' sends the clipboard of the machine the pointer is on: from this PC to every laptop, from a laptop to this PC.'), logBox('clipboard', 'Clipboard messages'));
     paintRun();
 }
 // The shared folder of one laptop, or all of them for an upload (D-82). Paths are typed: the
