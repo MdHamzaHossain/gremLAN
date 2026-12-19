@@ -550,8 +550,10 @@ fn with_no_pc_offering_its_folder_the_laptop_is_told_so() {
 #[test]
 fn cancelling_a_download_on_the_laptop_leaves_nothing() {
     let pc_place = Place::new("cancel");
-    let big = vec![7u8; 20_000_000];
-    fs::write(pc_place.shared().join("big.bin"), &big).unwrap();
+    // Big enough that it can't finish before the cancel, even on a busy machine.
+    fs::File::create(pc_place.shared().join("big.bin"))
+        .and_then(|file| file.set_len(300_000_000))
+        .unwrap();
     let (laptop, pc) = setup(Capabilities::none(), Host::none(), with(READ));
     offer(&laptop, pc, pc_place.host());
     wait_until("the PC offered its folder", || {
@@ -562,8 +564,11 @@ fn cancelling_a_download_on_the_laptop_leaves_nothing() {
     let cancelled = Arc::new(AtomicBool::new(false));
     let receiver = Arc::clone(&laptop.receiver);
     let flag = Arc::clone(&cancelled);
+    let arriving = downloads.clone();
     let canceller = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(30));
+        wait_until("the download started", || {
+            fs::read_dir(&arriving).unwrap().next().is_some()
+        });
         receiver.cancel_folder();
         flag.store(true, Ordering::SeqCst);
     });
