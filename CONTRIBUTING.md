@@ -49,6 +49,8 @@ Only run gremLAN between machines that are yours.
 | `src/` | the commands that join it all |
 | `gremlan-app/` | the window, a thin wrapper around the terminal commands |
 
+**The window's script:** read and change the TypeScript in [`gremlan-app/ui-src/`](gremlan-app/ui-src/README.md), starting at `main.ts`. The JavaScript in `gremlan-app/ui/js/` is compiled from it. It is in git only so that cargo alone can build the window, so never edit it by hand.
+
 **One key press, from start to end:**
 
 ```text
@@ -82,8 +84,9 @@ Bigger than that? Open an issue first. It would be a pity if you built something
    cargo test --workspace
    ```
 
-4. If users will notice, add a line to [`CHANGELOG.md`](CHANGELOG.md) under "Unreleased"
-5. Open a pull request
+4. Changed the TypeScript? Run `npm run build` in `gremlan-app/` (`npm ci` once before), and commit `ui/js/` with it. CI checks that they match
+5. If users will notice, add a line to [`CHANGELOG.md`](CHANGELOG.md) under "Unreleased"
+6. Open a pull request
 
 **In the pull request, say:**
 
@@ -131,7 +134,7 @@ You don't have to be an expert. A careful reader who asks good questions finds r
 1. **The description.** What should change, and why?
 2. **The list of files.** Does it fit the description?
 3. **The tests.** They show what the author believes
-4. **The code**
+4. **The code.** For the window, review `gremlan-app/ui-src/` and skip `ui/js/`: it is compiled, and CI checks it
 5. **What is missing.** The hardest part, and the most useful
 
 Then run it. One thing CI can't do for you: **undo the fix, keep the test.** Does the test fail now?
