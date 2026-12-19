@@ -12,16 +12,6 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
   receiving on this network, `gremlan pair` with no address lets you pick one, and `gremlan
   control <paired name>` finds it. Turn answering off with `gremlan settings discoverable off`.
   Tried only on one Windows PC.
-
-### Security
-- Linux: on desktops that can't say whether the screen is locked (Sway, Hyprland, i3), `receive` now
-  refuses input instead of assuming it is open. `gremlan settings unknown-lock allow` accepts the risk;
-  common lockers are still noticed. KDE, Cinnamon, MATE and XFCE are asked directly. Not yet tried on a
-  real desktop other than GNOME.
-- A receiving machine no longer presses the wake-up key, as it already refused power and sleep.
-- `control` no longer lets another machine write this clipboard while this one is locked.
-
-### Added
 - The laptop has its own kill switch: type `kill` in `receive`, or press the kill switch hotkey
   (Ctrl+Alt+Shift+K by default, through the desktop's global shortcuts portal). Every
   connection closes, every key is released, and `receive` stops.
@@ -58,6 +48,14 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
 
 ### Removed
 - The `get` command and the window's Get button. Send from the other machine, or use `clipboard auto`.
+
+### Security
+- Linux: on desktops that can't say whether the screen is locked (Sway, Hyprland, i3), `receive` now
+  refuses input instead of assuming it is open. `gremlan settings unknown-lock allow` accepts the risk;
+  common lockers are still noticed. KDE, Cinnamon, MATE and XFCE are asked directly. Not yet tried on a
+  real desktop other than GNOME.
+- A receiving machine no longer presses the wake-up key, as it already refused power and sleep.
+- `control` no longer lets another machine write this clipboard while this one is locked.
 
 ### Fixed
 - Controlling from Linux: the other machine no longer disconnects while GNOME's dialog waits, and

@@ -33,7 +33,9 @@ the machine are in the matrix.
 | Find machines on the network | `gremlan find`; pick one to pair with, or control a paired one by name. Tried only on one Windows PC; not between machines. |
 | Connect by IP address | Always works, also where the network blocks finding. |
 
-## Mouse and keyboard (PC controls the laptop)
+## Mouse and keyboard
+
+"PC" is the machine you sit at, "laptop" the one it controls.
 
 | Feature | Notes |
 |---|---|
@@ -54,7 +56,8 @@ the machine are in the matrix.
 | Locked laptop: nothing injected | And the PC takes input back at once and says so. Tested on the Fedora laptop and Kali. |
 | Locked PC: nothing crosses | The PC's lock screen still feeds the mouse hook, so gremLAN checks the session every 200 ms. Tested; a UAC prompt captures nothing. |
 | A refusal pauses asking | After you say no, that device isn't asked again for a minute. |
-| Dangerous keys blocked | Magic SysRq and power keys are never injected. |
+| A desktop that can't say whether it is locked | Counts as locked, so input is refused (Sway, Hyprland, i3), unless that machine's user sets `unknown-lock allow`; common lockers are then still noticed. KDE, Cinnamon, MATE and XFCE are asked directly. Automated tests only; not yet tried on those desktops. |
+| Dangerous keys blocked | Magic SysRq, power, sleep, wake and radio keys are never injected. |
 
 ## Clipboard
 
@@ -102,7 +105,7 @@ that owns the folder.
 
 ## Not included
 
-- macOS, X11-specific testing, screen sharing and chat.
+- macOS, phones, screen sharing and chat.
 - Two `gremlan control` at once on one PC (both would grab the mouse).
 - Old copies: the shared folder keeps none (replacing or deleting is final, and the log
   records it).

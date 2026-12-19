@@ -9,15 +9,16 @@ and the machine being controlled.
 | Command | Runs on | What it does |
 |---|---|---|
 | `gremlan pair --listen [--port N] [--name NAME]` | Either | Waits up to 2 minutes for another device to pair. Run this first. |
-| `gremlan pair <address> [--port N] [--name NAME]` | Either | Pairs with a device that is listening. |
+| `gremlan pair [address] [--port N] [--name NAME]` | Either | Pairs with a device that is listening. Without an address, you pick it from a list. |
 | `gremlan receive [--port N] [--screen WxH] [--edge E] [--once]` | Either | Lets paired devices ask for control, and serves the clipboard and shared folder. |
-| `gremlan control <address> [--port N] [--side S] [--edge E] [--hotkey K]` | Either | Controls a paired machine. Linux needs GNOME and takes one address. |
+| `gremlan control <address or paired name> [--port N] [--side S] [--edge E] [--hotkey K]` | Either | Controls a paired machine. With no address: every laptop in the saved layout (Windows only). On Linux it needs GNOME. |
 | `gremlan find` | Either | Lists machines on this network that are pairing or receiving. |
 | `gremlan devices` | Either | Shows this device's key, where its files are, and the paired devices. |
 | `gremlan settings ...` | Either | Shows or changes this machine's settings (below). |
 | `gremlan --version` | Either | Prints the version. |
 
-The default port is 4250 (TCP). It must be reachable on the machine being controlled.
+The default port is 4250. The machine being controlled must let it in: TCP for everything, UDP to be
+found.
 
 ### Finding machines
 
@@ -29,7 +30,8 @@ address always works. `gremlan settings discoverable off` stops this machine ans
 ### Pairing
 
 1. On the first device: `gremlan pair --listen`.
-2. On the second: `gremlan pair <first device's IP address>`.
+2. On the second: `gremlan pair`, and pick the first from the list. If it isn't there, give its
+   address: `gremlan pair 192.0.2.11`.
 3. Both show the same 6-digit code. Each side must say `y` after comparing the two screens.
 4. Each side then answers what the *other* device may do with this one (none of it is allowed
    until you say yes):
@@ -173,7 +175,7 @@ keys and let go.
 | `settings notifications on\|off` | `on` | Laptop: desktop notifications. The terminal lines stay either way. |
 | `settings receive-timeout <minutes>\|0` | 30 | Laptop: `receive` stops after this long with nobody connected (at most a week; `0` or `never`: no limit). |
 
-`extend-window`, `notifications`, `receive-timeout` and `share` take effect the next time
+`discoverable`, `extend-window`, `notifications`, `receive-timeout`, `share` and `unknown-lock` take effect the next time
 `receive` (or `control`) starts.
 
 ## Setting up a laptop, once
@@ -194,3 +196,6 @@ sudo udevadm control --reload && sudo udevadm trigger   # or log out and in
 | `scripts/test-linux.sh user@laptop` | Cross-builds and runs the tests on a Linux machine over SSH (it replaces `~/gremlan-test` there). |
 | `scripts/release.sh` | Builds both binaries into `dist/` with `SHA256SUMS`. Signs and uploads nothing. |
 | `cargo run -p input-capture --example capture_print -- 30` | Windows: prints captured input for 30 s, then gives it back. |
+| `cargo build -p input-injection --example inject_demo --target x86_64-unknown-linux-musl` | Linux: a virtual mouse that traces a small square (needs access to `/dev/uinput`). |
+| `cargo build --example desktop_probe --target x86_64-unknown-linux-musl` | Linux: reads the lock state and shows a test notification. |
+| `cargo build --example lock_probe --target x86_64-unknown-linux-musl` | Linux: prints whether gremLAN would take this screen as locked. |
