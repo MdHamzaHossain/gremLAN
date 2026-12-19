@@ -1697,18 +1697,30 @@ fn start_portal_capture(
     println!("Capture: allow gremLAN in the dialog on this screen if one appears.");
     let capture = input_capture::PortalCapture::start(remote, edge, hold.back, keys)
         .map_err(|e| e.to_string())?;
-    // While input is still here the desktop has the keys, so its own shortcut is the kill switch.
-    let handle = capture.kill_handle();
-    gremlan::shortcut::watch(vec![gremlan::hotkey::Hotkey {
-        id: "kill-switch",
-        description: "gremLAN kill switch: disconnect and stop controlling",
-        trigger: settings::portal_trigger(&saved.kill_switch),
-        ready: Box::new(|bound| match bound {
-            Ok(keys) => println!("Kill switch here: {keys}."),
-            Err(why) => println!("No kill switch hotkey here ({why}); Ctrl+C stops control."),
-        }),
-        pressed: Box::new(move || handle.kill()),
-    }]);
+    // While input is still here the desktop has the keys, so its own shortcuts do these two.
+    let (kill, share) = (capture.shortcut_handle(), capture.shortcut_handle());
+    gremlan::shortcut::watch(vec![
+        gremlan::hotkey::Hotkey {
+            id: "kill-switch",
+            description: "gremLAN kill switch: disconnect and stop controlling",
+            trigger: settings::portal_trigger(&saved.kill_switch),
+            ready: Box::new(|bound| match bound {
+                Ok(keys) => println!("Kill switch here: {keys}."),
+                Err(why) => println!("No kill switch hotkey here ({why}); Ctrl+C stops control."),
+            }),
+            pressed: Box::new(move || kill.kill()),
+        },
+        gremlan::hotkey::Hotkey {
+            id: "send-clipboard",
+            description: "gremLAN: send this clipboard to the machine you control",
+            trigger: settings::portal_trigger(&saved.clipboard_shortcut),
+            ready: Box::new(|bound| match bound {
+                Ok(keys) => println!("Clipboard hotkey here: {keys}."),
+                Err(why) => println!("No clipboard hotkey here ({why}); type `send` instead."),
+            }),
+            pressed: Box::new(move || share.share_clipboard()),
+        },
+    ]);
     Ok(capture)
 }
 

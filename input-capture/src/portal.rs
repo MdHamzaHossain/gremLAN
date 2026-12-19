@@ -141,9 +141,9 @@ impl PortalCapture {
         self.order(Command::Kill);
     }
 
-    /// A handle that presses the kill switch from another thread (the desktop's shortcut).
-    pub fn kill_handle(&self) -> KillHandle {
-        KillHandle(self.orders.clone())
+    /// A handle that presses a shortcut from another thread (the desktop's own shortcuts).
+    pub fn shortcut_handle(&self) -> ShortcutHandle {
+        ShortcutHandle(self.orders.clone())
     }
 
     fn order(&self, command: Command) {
@@ -184,13 +184,18 @@ impl Drop for PortalCapture {
     }
 }
 
-/// Presses the kill switch of a `PortalCapture` from any thread.
+/// Presses the shortcuts of a `PortalCapture` from any thread. Never waits.
 #[derive(Clone)]
-pub struct KillHandle(Sender<Order>);
+pub struct ShortcutHandle(Sender<Order>);
 
-impl KillHandle {
+impl ShortcutHandle {
     pub fn kill(&self) {
         let _ = self.0.send(Order::Do(Command::Kill));
+    }
+
+    /// This machine's clipboard, if input is here; with input on the laptop it does nothing.
+    pub fn share_clipboard(&self) {
+        let _ = self.0.send(Order::Do(Command::ShareClipboard));
     }
 }
 

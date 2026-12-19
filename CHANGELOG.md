@@ -25,7 +25,7 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
   and the lock-screen pause. Input was tried between two Windows machines; its clipboard, shared
   folder and notifications are built but not yet tried between machines.
 - A Linux machine (GNOME) can control one other machine: `gremlan control <address>`, with its
-  clipboard. Built, not yet tried.
+  clipboard, by the shortcut too wherever the pointer is. Built, not yet tried.
 - A window (`gremlan-app`, Windows first): Devices and Settings, calling the same core as the
   terminal. A `theme` setting (`system`, `light`, `dark`) picks its colours; the terminal ignores it.
 - The clipboard shortcut also works on the keyboard of a machine running `receive`: it sends that

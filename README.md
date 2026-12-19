@@ -19,7 +19,7 @@ the machine being controlled, and nothing travels unencrypted.
 > Not released yet. What has run on which machine is in
 > [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md).
 
-**483 tests pass on Windows and 466 on Linux** (Ubuntu under WSL; the laptops last ran the v1 suite),
+**486 tests pass on Windows and 469 on Linux** (Ubuntu under WSL; the laptops last ran the v1 suite),
 and every security rule has been broken on purpose once to see a test fail.
 
 ## Features
@@ -181,7 +181,8 @@ Diagrams: [overview](docs/diagrams/overview.md), [pairing](docs/diagrams/pairing
 - Controlling a Windows machine: Windows keeps other programs' input out of administrator windows,
   the lock screen and permission prompts, and nothing can press Ctrl+Alt+Del there.
 - Controlling from Linux needs GNOME with the input-capture portal, works with one machine at a
-  time, and crosses on touch only; while the pointer is at home only the kill switch hotkey works.
+  time, and crosses on touch only; while the pointer is at home only the kill switch and clipboard
+  hotkeys work.
 - Two `gremlan control` at once on the same PC is untested and both would grab the mouse; for
   several laptops, use one `gremlan control` with a saved layout. Each laptop is asked in turn
   when it starts.

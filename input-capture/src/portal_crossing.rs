@@ -19,6 +19,8 @@
 //!   outside `KEY_CODES` and `BUTTON_CODES` are dropped.
 //! - Not available here: the exit keys of this machine's edge (it can't see keys before the
 //!   desktop hands them over), and the switch hotkey while input is here (nothing is captured).
+//!   The kill switch and the clipboard shortcut do work then: the desktop's own shortcuts see
+//!   them and send a `Command`.
 
 use gremlan_proto::{
     Axis, Edge, Event, State, BUTTON_CODES, KEY_CODES, MAX_MOTION_DELTA, MAX_SCROLL,
@@ -26,6 +28,7 @@ use gremlan_proto::{
 
 use crate::controls::{Action, Shortcuts};
 use crate::crossing::{Crossing, Focus, HoldKeys, Rect, Transition};
+use crate::layout::PC;
 use crate::walk::ONLY;
 use std::collections::BTreeSet;
 
@@ -80,6 +83,8 @@ pub enum Command {
     Gone,
     /// the kill switch pressed while input is here (by the desktop's own shortcut)
     Kill,
+    /// the clipboard shortcut pressed while input is here (by the desktop's own shortcut)
+    ShareClipboard,
 }
 
 /// What to do after an input or a command.
@@ -184,6 +189,13 @@ impl PortalCrossing {
         let mut out = Out::default();
         match command {
             Command::Pause(paused) => self.crossing.set_paused(paused),
+            // With input on the laptop the captured keys already answer the shortcut (`key`): if
+            // the desktop reports that press too, it must not also send this clipboard.
+            Command::ShareClipboard => {
+                if self.focus() == Focus::Local && !self.gone && !self.killed {
+                    out.actions.push(Action::ShareClipboard { screen: PC });
+                }
+            }
             Command::Release | Command::Gone | Command::Kill => {
                 match command {
                     Command::Gone => self.gone = true,

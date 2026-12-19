@@ -23,7 +23,7 @@ mod windows;
 pub use controls::{Action, Capture, Shortcuts};
 pub use error::CaptureError;
 #[cfg(target_os = "linux")]
-pub use portal::{KillHandle, PortalCapture};
+pub use portal::{PortalCapture, ShortcutHandle};
 #[cfg(windows)]
 pub use record::record_keys;
 #[cfg(windows)]

@@ -3,6 +3,7 @@
 use gremlan_proto::{Axis, Edge, Event, State};
 use input_capture::crossing::{Focus, Rect};
 use input_capture::hotkey::Hotkey;
+use input_capture::layout::PC;
 use input_capture::portal_crossing::{Command, Input, Out, PortalCrossing};
 use input_capture::walk::ONLY;
 use input_capture::{Action, Shortcuts};
@@ -293,6 +294,38 @@ fn the_kill_switch_from_the_desktop_shortcut_works_while_input_is_here_too() {
         y: 540.0,
     });
     assert_eq!(refused.events, []);
+}
+
+/// With input here nothing is captured, so the desktop's own shortcut reports the press.
+#[test]
+fn the_clipboard_shortcut_from_the_desktop_sends_this_clipboard_while_input_is_here() {
+    let mut c = capture(Vec::new());
+    let out = c.on_command(Command::ShareClipboard);
+    assert_eq!(out.actions, [Action::ShareClipboard { screen: PC }]);
+    assert_eq!((out.events.len(), out.release_at), (0, None));
+}
+
+/// On the laptop the captured keys ask for the laptop's clipboard. If the desktop reports the
+/// same press, this machine's clipboard must not go out as well.
+#[test]
+fn the_clipboard_shortcut_from_the_desktop_does_nothing_while_input_is_on_the_laptop() {
+    let mut c = crossed();
+    assert_eq!(c.on_command(Command::ShareClipboard), Out::default());
+    assert_eq!(c.focus(), Focus::Remote);
+    c.on_command(Command::Release);
+    assert_eq!(
+        c.on_command(Command::ShareClipboard).actions,
+        [Action::ShareClipboard { screen: PC }]
+    );
+}
+
+#[test]
+fn no_clipboard_goes_out_after_the_kill_switch_or_the_laptop_leaving() {
+    for end in [Command::Kill, Command::Gone] {
+        let mut c = capture(Vec::new());
+        c.on_command(end);
+        assert_eq!(c.on_command(Command::ShareClipboard), Out::default());
+    }
 }
 
 // ---------------- scroll
