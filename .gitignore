@@ -37,3 +37,6 @@ ui-mockups/
 
 # tauri build output
 gremlan-app/gen/
+
+# TypeScript compiler (npm ci)
+node_modules/

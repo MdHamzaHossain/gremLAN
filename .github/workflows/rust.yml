@@ -18,6 +18,21 @@ jobs:
       - name: cargo fmt
         run: cargo fmt --all --check
 
+  window-script:
+    name: Window script matches its TypeScript
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gremlan-app
+    steps:
+      - uses: actions/checkout@v4
+      - name: npm ci
+        run: npm ci --ignore-scripts
+      - name: compile
+        run: npm run build
+      - name: compare with the committed file
+        run: git diff --exit-code -- ui/app.js
+
   ci:
     name: ${{ matrix.job }} ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

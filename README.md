@@ -215,7 +215,10 @@ Diagrams: [overview](docs/diagrams/overview.md), [pairing](docs/diagrams/pairing
 
 ## Built with
 
-Rust; `snow` (Noise protocol), `windows-sys` (Windows API), `libc` (Linux), `zbus` (D-Bus).
+Rust; `snow` (Noise protocol), `windows-sys` (Windows API), `libc` (Linux), `zbus` (D-Bus),
+`ashpd` and `reis` (input capture on Linux). The window is Tauri with plain TypeScript, no framework:
+the source is `gremlan-app/ui-src/`, and `npm ci && npm run build` in `gremlan-app/` compiles it. The
+compiled `ui/app.js` is committed, so building the app needs only cargo.
 Full list with licences in [`THIRD_PARTY_LICENSES/`](THIRD_PARTY_LICENSES/README.md).
 
 **AI tools used:** Claude Code (Claude Opus and Sonnet) wrote the code with the author directing and

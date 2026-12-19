@@ -1,0 +1,11 @@
+{
+  "name": "gremlan-app",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "build": "tsc"
+  },
+  "devDependencies": {
+    "typescript": "7.1.2"
+  }
+}
