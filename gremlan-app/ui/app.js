@@ -3,9 +3,6 @@
 const call = (name, args) => window.__TAURI__.core.invoke(name, args);
 
 const TABS = ['Home', 'Devices', 'Pair', 'Clipboard', 'Folder', 'Settings'];
-const TERMINAL = {
-  Pair: 'Pairing asks questions on both machines, so it runs in the terminal for now: gremlan pair --listen on the laptop, then gremlan pair <laptop-ip> here.',
-};
 
 // name, label, kind, hint. `simple` rows show in the short view.
 const SETTINGS = [
@@ -57,7 +54,7 @@ async function show(tab) {
   if (label === 'Home') return drawHome(screen);
   if (label === 'Clipboard') return drawClipboard(screen);
   if (label === 'Folder') return drawFolder(screen);
-  screen.replaceChildren(el('div', { class: 'head' }, el('h2', {}, label)), el('p', { class: 'empty' }, TERMINAL[label]));
+  return drawPair(screen);
 }
 
 async function drawDevices(screen) {
@@ -68,7 +65,7 @@ async function drawDevices(screen) {
         el('div', { class: 'line' }, el('span', { class: 'label' }, d.name)),
         el('div', { class: 'hint' }, 'May: ' + d.may),
         el('div', { class: 'm' }, d.fingerprint))))
-    : el('p', { class: 'empty' }, 'No paired devices yet. Pair one in the terminal: gremlan pair <laptop-ip>');
+    : el('p', { class: 'empty' }, 'No paired devices yet. Pair one on the Pair tab.');
   screen.replaceChildren(
     el('div', { class: 'head' }, el('h2', {}, 'Devices')),
     list,
@@ -87,7 +84,7 @@ async function drawSettings(screen) {
   screen.replaceChildren(
     el('div', { class: 'head' }, el('h2', {}, 'Settings'), view),
     el('div', { class: 'rows' }, rows),
-    el('p', { class: 'note' }, 'Saved at once, the same as gremlan settings. A running connection uses them from its next start. Type keys like leftctrl+leftalt+leftshift+g; recording them comes later.'));
+    el('p', { class: 'note' }, 'Saved at once, the same as gremlan settings. A running connection uses them from its next start. Record keys by pressing them, or type them like leftctrl+leftalt+leftshift+g.'));
 }
 
 function settingRow([name, label, kind, hint]) {
@@ -102,18 +99,31 @@ function settingRow([name, label, kind, hint]) {
     ? el('div', { class: 'seg', role: 'group', 'aria-label': label }, kind.map((option) => el('button', {
         type: 'button', 'aria-pressed': String(state.values[name] === option), onclick: () => save(option),
       }, option)))
-    : textControl(name, label, save);
+    : textControl(name, label, save, kind === 'keys');
   row.append(el('div', { class: 'line' }, el('div', { class: 'label' }, label), control), hintLine);
   return row;
 }
 
-function textControl(name, label, save) {
+function textControl(name, label, save, keys) {
   const input = el('input', { type: 'text', 'aria-label': label, value: state.errors[name] ? '' : state.values[name], spellcheck: 'false' });
   input.value = state.values[name];
   const button = el('button', { type: 'button', class: 'small', disabled: true, onclick: () => save(input.value) }, 'Save');
   input.addEventListener('input', () => { button.disabled = input.value === state.values[name]; });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !button.disabled) save(input.value); });
-  return el('span', { class: 'line' }, input, button);
+  if (!keys) return el('span', { class: 'line' }, input, button);
+  // Recording only fills the box: nothing is saved until Save.
+  const record = el('button', { type: 'button', class: 'small', onclick: async () => {
+    record.disabled = true;
+    record.textContent = 'Press them…';
+    try {
+      input.value = await call('keys_record');
+      button.disabled = input.value === state.values[name];
+      if (!button.disabled) button.focus();
+    } catch (e) { state.errors[name] = String(e); return drawSettings($('screen')); }
+    record.disabled = false;
+    record.textContent = 'Record';
+  } }, 'Record');
+  return el('span', { class: 'line' }, input, record, button);
 }
 
 call('settings_get').then((v) => { state.values = v; applyTheme(); }).catch(() => {});
@@ -222,7 +232,68 @@ async function drawFolder(screen) {
   paintRun();
 }
 
-setInterval(() => { pollRun().catch(() => {}); }, 400);
+// ---- Pair: the same pairing as `gremlan pair`, its questions asked here instead (D-77).
+const QUESTIONS = {
+  input: ['Control this machine?', (n) => `May ${n} ask to control this machine's mouse and keyboard? You are still asked each time it connects.`],
+  'clipboard-in': ['Fill this clipboard?', (n) => `May ${n} put text into this machine's clipboard?`],
+  'clipboard-out': ['Receive this clipboard?', (n) => `May ${n} receive this machine's clipboard? Text a password manager marks as secret is never sent.`],
+  folder: ['Use the shared folder?', (n) => `What may ${n} do with this machine's shared folder, if you share one? Modify also uploads, replaces and deletes.`],
+};
+let pairShown = '';
+
+async function pollPair() {
+  if (TABS[state.tab] !== 'Pair') return;
+  const view = await call('pair_view');
+  const now = JSON.stringify(view);
+  if (now !== pairShown) paintPair(view, now);
+}
+
+function drawPair() { pairShown = ''; return pollPair(); }
+
+function paintPair(view, now) {
+  pairShown = now;
+  const screen = $('screen');
+  const head = el('div', { class: 'head' }, el('h2', {}, 'Pair'));
+  const start = async (name, args) => {
+    try { await call(name, args); } catch (e) { return paintPair({ busy: false, error: String(e) }, ''); }
+    return drawPair();
+  };
+  const q = view.question;
+  if (q) {
+    const say = (label, value, cls) => el('button', { type: 'button', class: cls, onclick: async () => {
+      try { await call('pair_answer', { id: q.id, value }); } catch (e) { /* the next view says what is asked now */ }
+      drawPair();
+    } }, label);
+    const no = 'big off';
+    const body = q.kind === 'code'
+      ? [el('p', { class: 'ask' }, `Pairing with ${q.name}. Does its screen show this code?`),
+        el('div', { class: 'code', 'aria-label': 'Code ' + q.code.split('').join(' ') }, q.code.slice(0, 3) + ' ' + q.code.slice(3)),
+        el('div', { class: 'actions' }, say('Same code', 'yes', no), say('Different', 'no', no)),
+        el('p', { class: 'note' }, 'A different code means another device may be in between. Nothing is saved then.')]
+      : [el('p', { class: 'ask label' }, QUESTIONS[q.kind][0]), el('p', { class: 'ask' }, QUESTIONS[q.kind][1](q.name)),
+        el('div', { class: 'actions' }, q.kind === 'folder'
+          ? [say('Nothing', 'none', no), say('Read', 'read', no), say('Modify', 'modify', no)]
+          : [say('Allow', 'yes', no), say('Don\'t allow', 'no', no)])];
+    return screen.replaceChildren(head, ...body);
+  }
+  if (view.busy) {
+    return screen.replaceChildren(head, el('p', { class: 'ask', role: 'status' }, 'Waiting for the other device…'),
+      el('p', { class: 'note' }, 'It gives up after 2 minutes. Answer on the other device too.'));
+  }
+  const address = el('input', { type: 'text', 'aria-label': 'The other device\'s address', placeholder: '192.0.2.11', spellcheck: 'false' });
+  const connect = () => start('pair_connect', { address: address.value });
+  address.addEventListener('keydown', (e) => { if (e.key === 'Enter') connect(); });
+  return screen.replaceChildren(head,
+    view.paired ? el('p', { class: 'ask', role: 'status' }, `Paired with ${view.paired}. See Devices for what it may do.`) : '',
+    view.error ? el('p', { class: 'hint err', role: 'alert' }, view.error) : '',
+    el('p', { class: 'ask' }, 'One device waits, the other connects to it. It works with gremlan pair in a terminal too.'),
+    el('ul', { class: 'devices' },
+      el('li', {}, el('div', { class: 'line' }, el('span', { class: 'label' }, 'This device waits'), el('button', { type: 'button', class: 'small', onclick: () => start('pair_listen') }, 'Wait'))),
+      el('li', {}, el('div', { class: 'line' }, el('span', { class: 'label' }, 'Connect to'), address, el('button', { type: 'button', class: 'small', onclick: connect }, 'Connect')))),
+    el('p', { class: 'note' }, 'Only the device that waits can be controlled by the other. Pairing again replaces what the other device was allowed.'));
+}
+
+setInterval(() => { pollRun().catch(() => {}); pollPair().catch(() => {}); }, 400);
 
 drawTabs();
 show(0);

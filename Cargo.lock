@@ -1410,6 +1410,8 @@ name = "gremlan-app"
 version = "0.1.0"
 dependencies = [
  "gremlan",
+ "gremlan-trust",
+ "input-capture",
  "serde",
  "serde_json",
  "tauri",

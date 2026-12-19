@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+pub mod pair;
+
 use gremlan::{config, settings};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -29,8 +31,8 @@ pub fn settings_get(dir: &Path) -> Result<Value, String> {
 }
 
 /// Change one setting, as `gremlan settings <name> <value>` does. Returns what to tell the user.
-/// Keys are typed (`leftctrl+leftalt+leftshift+g`): recording is not in the window yet, and a key
-/// setting with no value would start it, so an empty value is refused here.
+/// Keys arrive as text (`leftctrl+leftalt+leftshift+g`), typed or from `record_keys`. A key setting
+/// with no value would start the terminal's recording, so an empty value is refused here.
 pub fn settings_set(dir: &Path, name: &str, value: &str) -> Result<String, String> {
     let value = value.trim();
     if value.is_empty() && name != "clipboard-ignore" {
@@ -41,13 +43,37 @@ pub fn settings_set(dir: &Path, name: &str, value: &str) -> Result<String, Strin
         args.extend(value.split(' ').map(String::from));
     }
     let mut current = settings::load(dir)?;
-    let mut record = || Err::<Vec<u16>, _>("recording keys isn't in the window yet".to_owned());
+    let mut record = || Err::<Vec<u16>, _>("use the Record button".to_owned());
     match settings::change(dir, &mut current, &args, &mut record) {
         Ok(Some(note)) => Ok(note.to_owned()),
         Ok(None) => Ok(String::new()),
         Err(error) if error == settings::UNKNOWN_CHANGE => Err(format!("no setting called {name}")),
         Err(error) => Err(error),
     }
+}
+
+/// Wait for a key combination and return its text, for the person to look at and save. Saves
+/// nothing. The keys don't reach other programs meanwhile, so not while `runner` controls a
+/// laptop: two hooks would each want them.
+#[cfg(windows)]
+pub fn record_keys(runner: &Runner) -> Result<String, String> {
+    if runner.poll(usize::MAX).running {
+        return Err("stop controlling first".into());
+    }
+    let keys = input_capture::record_keys(RECORD_LIMIT)
+        .map_err(|e| e.to_string())?
+        .ok_or("no keys were pressed in time")?;
+    settings::check_keys(&keys)?;
+    Ok(settings::key_names(&keys))
+}
+
+/// How long to wait for the keys, as in the terminal.
+#[cfg(windows)]
+const RECORD_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+#[cfg(not(windows))]
+pub fn record_keys(_runner: &Runner) -> Result<String, String> {
+    Err("recording keys needs Windows in this version; type them instead".into())
 }
 
 #[derive(Serialize)]

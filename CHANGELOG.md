@@ -28,6 +28,8 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
   clipboard. Built, not yet tried.
 - A window (`gremlan-app`, Windows first): Devices and Settings, calling the same core as the
   terminal. A `theme` setting (`system`, `light`, `dark`) picks its colours; the terminal ignores it.
+- The window can pair devices (the same code and questions as `gremlan pair`) and record hotkeys by
+  pressing them. Tested automatically; not yet tried between machines.
 
 ### Changed
 - `gremlan control <address>` (one laptop) runs through the same loop as several; it behaves as
