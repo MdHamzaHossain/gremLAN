@@ -47,7 +47,7 @@ const MODIFIERS: [u16; 8] = [29, 97, 42, 54, 56, 100, 125, 126];
 /// KEY_POWER, KEY_SLEEP, KEY_SUSPEND, and the radio keys KEY_BLUETOOTH, KEY_WLAN, KEY_UWB,
 /// KEY_WWAN, KEY_RFKILL (linux/input-event-codes.h). Our device is tagged `power-switch` on
 /// both laptops (udevadm, 2026-12-15).
-pub const SYSTEM_KEYS: [u16; 8] = [116, 142, 205, 237, 238, 239, 246, 247];
+pub const SYSTEM_KEYS: [u16; 9] = [116, 142, 143, 205, 237, 238, 239, 246, 247];
 
 /// Scroll units per wheel notch, for the legacy `REL_WHEEL` and `REL_HWHEEL` codes.
 const UNITS_PER_NOTCH: i32 = 120;

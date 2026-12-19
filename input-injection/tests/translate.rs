@@ -412,7 +412,7 @@ fn power_sleep_suspend_and_radio_keys_are_never_injected() {
 #[test]
 fn ordinary_keys_next_to_the_system_keys_still_work() {
     let mut translator = Translator::new();
-    for code in [115u16, 117, 141, 143, 204, 206, 236, 248] {
+    for code in [115u16, 117, 141, 204, 206, 236, 248] {
         assert!(
             !translator.translate(key(code, State::Pressed)).is_empty(),
             "key {code} was blocked"

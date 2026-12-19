@@ -2,9 +2,23 @@
 //! the laptop, and what it lets out. Messages are fed in directly; no network needed.
 
 use gremlan::controller::{clipboard_for, clipboard_to_send, FromLaptop, LaptopMessages};
+use gremlan::receiver::LockState;
 use gremlan_clipboard::{Clipboard, Copied, LastShared};
 use gremlan_proto::{Control, Event, Message, NoClipboard};
 use gremlan_trust::{Capabilities, Capability, DeviceKey, PublicKey, TrustStore};
+use std::sync::Arc;
+
+struct Lock(bool);
+
+impl LockState for Lock {
+    fn is_locked(&self) -> bool {
+        self.0
+    }
+}
+
+fn unlocked() -> Arc<dyn LockState> {
+    Arc::new(Lock(false))
+}
 
 #[derive(Default)]
 struct Memory {
@@ -51,7 +65,7 @@ fn feed(
 fn laptop_text_is_written_when_the_pc_allows_clipboard_in() {
     let (laptop, store) = laptop_with(&[Capability::ClipboardIn]);
     let mut clipboard = Memory::default();
-    let mut messages = LaptopMessages::new(laptop);
+    let mut messages = LaptopMessages::new(laptop, unlocked());
     let said = feed(
         &mut messages,
         &store,
@@ -63,10 +77,25 @@ fn laptop_text_is_written_when_the_pc_allows_clipboard_in() {
 }
 
 #[test]
+fn laptop_text_is_not_written_while_the_pc_is_locked() {
+    let (laptop, store) = laptop_with(&[Capability::ClipboardIn]);
+    let mut clipboard = Memory::default();
+    let mut messages = LaptopMessages::new(laptop, Arc::new(Lock(true)));
+    let said = feed(
+        &mut messages,
+        &store,
+        &mut clipboard,
+        gremlan_clipboard::pieces("hello"),
+    );
+    assert_eq!(said.last(), Some(&FromLaptop::Refused(NoClipboard::Locked)));
+    assert!(clipboard.written.is_empty());
+}
+
+#[test]
 fn laptop_text_is_refused_without_clipboard_in() {
     let (laptop, store) = laptop_with(&[Capability::ClipboardOut]);
     let mut clipboard = Memory::default();
-    let mut messages = LaptopMessages::new(laptop);
+    let mut messages = LaptopMessages::new(laptop, unlocked());
     let said = feed(
         &mut messages,
         &store,
@@ -83,7 +112,7 @@ fn laptop_text_is_refused_without_clipboard_in() {
 #[test]
 fn input_or_broken_pieces_from_the_laptop_end_the_session() {
     let (laptop, store) = laptop_with(&[Capability::ClipboardIn]);
-    let mut messages = LaptopMessages::new(laptop);
+    let mut messages = LaptopMessages::new(laptop, unlocked());
     let input = Message::Input(Event::ReleaseAll).encode().unwrap();
     assert!(messages.on_message(&input, &store, None).is_err());
     let piece = Message::Control(Control::ClipboardData {
@@ -98,7 +127,7 @@ fn input_or_broken_pieces_from_the_laptop_end_the_session() {
 fn ended_and_refusals_are_reported() {
     let (laptop, store) = laptop_with(&[]);
     let mut clipboard = Memory::default();
-    let mut messages = LaptopMessages::new(laptop);
+    let mut messages = LaptopMessages::new(laptop, unlocked());
     let said = feed(
         &mut messages,
         &store,
@@ -168,7 +197,7 @@ fn auto_mode_sends_the_pcs_clipboard_only_when_it_is_new() {
     hold(&mut clipboard, "b");
     assert_eq!(auto(&mut clipboard), Ok(gremlan_clipboard::pieces("b")));
 
-    let mut messages = LaptopMessages::new(laptop).with_last_shared(last.clone());
+    let mut messages = LaptopMessages::new(laptop, unlocked()).with_last_shared(last.clone());
     feed(
         &mut messages,
         &store,
@@ -188,7 +217,7 @@ fn auto_mode_sends_the_pcs_clipboard_only_when_it_is_new() {
 fn the_laptops_locked_notice_is_passed_on() {
     let (laptop, store) = laptop_with(&[Capability::Input]);
     let mut clipboard = Memory::default();
-    let mut messages = LaptopMessages::new(laptop);
+    let mut messages = LaptopMessages::new(laptop, unlocked());
     let said = feed(&mut messages, &store, &mut clipboard, vec![Control::Locked]);
     assert!(matches!(said[..], [FromLaptop::Locked]));
 }
@@ -199,7 +228,7 @@ fn the_laptops_locked_notice_is_passed_on() {
 fn the_laptops_extending_and_new_grant_are_passed_on() {
     let (laptop, store) = laptop_with(&[Capability::Input]);
     let mut clipboard = Memory::default();
-    let mut messages = LaptopMessages::new(laptop);
+    let mut messages = LaptopMessages::new(laptop, unlocked());
     let said = feed(
         &mut messages,
         &store,

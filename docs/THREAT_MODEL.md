@@ -36,7 +36,7 @@ Each row names the test that proves it.
 | T6 | Two controllers at once | Only one device holds an input grant at a time. A second device's request is asked of the laptop's user like any other; if they allow it, the first grant ends and its PC is told (`Ended`), so there is never more than one | `a_second_granted_pc_ends_the_first_ones_control` |
 | T7 | Malformed or oversized messages crash or confuse the receiver | Strict decoding (`gremlan-proto`), length-bounded frames | 20 tests in `gremlan-proto/tests/event.rs` |
 | T8 | Input reaches the kernel (Magic SysRq reboot) | Receiver drops non-modifier keys from a SysRq press until SysRq and Alt are both up, matching the kernel (D-16, D-19) | 9 tests in `input-injection/tests/translate.rs` |
-| T8b | Input reaches power or radio control (suspend on Fedora's power key, Wi-Fi off) | Receiver never injects or advertises power, sleep, suspend and radio keys (D-19) | `power_sleep_suspend_and_radio_keys_are_never_injected` |
+| T8b | Input reaches power or radio control (suspend on Fedora's power key, Wi-Fi off) | Receiver never injects or advertises power, sleep, suspend, radio and wake keys (D-19) | `power_sleep_suspend_and_radio_keys_are_never_injected` |
 | T9 | Pairing intercepted (someone pairs as the PC during pairing) | Both screens show a 6-digit code derived from the handshake; the user confirms they match. A device in the middle runs two handshakes, so its two codes match only by chance: about 1 in a million per attempt, and it gets one attempt per pairing (the same strength as Bluetooth's numeric comparison) | `tests/pairing.rs` |
 | T10 | Key file or trust store read or changed by another local user | File permissions: owner-only on Linux, an owner-only access list on Windows | `a_key_file_others_can_read_is_refused`, `a_saved_key_file_is_private_to_its_owner` |
 | T11 | Captured keys leak on the PC: the PC sends keystrokes (passwords) to the wrong machine | Input only flows to a device the user crossed to, over its pinned channel | covered by T1/T2 |
@@ -51,9 +51,9 @@ Each row names the test that proves it.
 | T20 | A paired machine misbehaves as a folder host or user: endless listings, many connections at once, hostile answers that crash a command, a `cancel` that stops the wrong transfer or nothing | The asking side stops a listing past 10,000 entries; one device may have 4 folder connections served at once; the top folder is never asked about; a crashed command frees the terminal; `cancel` stops only the transfer in use, also while it is still connecting; a full change log is set aside as `.old` instead of turning sharing off (review 2026-12-16, `reviews/puku-files.md`) | `a_hostile_host_cannot_send_an_endless_listing`, `one_device_cannot_open_folder_connections_without_end`, `upload_to_the_top_does_not_crash_whatever_the_host_answers`, `a_command_that_panics_frees_the_terminal`, `cancel_stops_only_the_transfer_in_use`, `cancel_before_the_connection_is_made_still_stops_the_command`, `a_log_past_its_limit_is_set_aside_and_a_new_one_starts` |
 | T21 | A compromised machine hands over a program or macro document that runs with one double-click; or a device allowed to ask for control keeps the prompt up | Files downloaded on Windows carry the browser's mark of the web (`Zone.Identifier`, zone 3), so Windows warns and Office uses Protected View; Linux downloads are never made executable. After the user refuses control, that device isn't asked again for 60 s, and folder commands typed while the question is up run instead of answering it (D-53) | `a_download_on_windows_is_marked_as_from_another_computer`, `after_a_no_the_device_is_not_asked_again_for_a_while` |
 
-**A locked controller can still have its clipboard filled.** A locked Windows PC stops capturing
-(D-65), but `control` doesn't check the lock before writing a clipboard it is sent: a laptop allowed
-`clipboard-in` can fill it while the PC is locked.
+**A locked controller's clipboard is left alone.** `control` checks its own lock before writing a
+clipboard it is sent, and counts an unknown state as locked
+(`laptop_text_is_not_written_while_the_pc_is_locked`).
 
 **A PC that stops reading is cut off.** The laptop writes to each PC from that session's own
 thread, through a queue of at most 64 messages; a PC that lets it fill is disconnected, so it can

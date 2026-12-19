@@ -460,11 +460,9 @@ fn receive(args: &[String]) -> Result<(), String> {
     use std::path::PathBuf;
 
     #[cfg(target_os = "linux")]
-    use gremlan::desktop::{self, LockWatcher};
+    use gremlan::desktop;
     use gremlan::hotkey::Hotkey;
-    use gremlan::receiver::{
-        self, GrantPrompt, Indicator, Injector, LockState, Receiver, Stop, Stopped,
-    };
+    use gremlan::receiver::{self, GrantPrompt, Indicator, Injector, Receiver, Stop, Stopped};
     use gremlan_proto::Event;
     #[cfg(windows)]
     use input_injection::SendInputDevice as InputDevice;
@@ -479,25 +477,6 @@ fn receive(args: &[String]) -> Result<(), String> {
         }
         fn release_all(&mut self) -> Result<(), String> {
             self.0.release_all().map_err(|e| e.to_string())
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    struct Lock(LockWatcher);
-    #[cfg(target_os = "linux")]
-    impl LockState for Lock {
-        fn is_locked(&self) -> bool {
-            self.0.is_locked()
-        }
-    }
-
-    /// Windows: the session lock, which fails closed (D-64).
-    #[cfg(windows)]
-    struct Lock;
-    #[cfg(windows)]
-    impl LockState for Lock {
-        fn is_locked(&self) -> bool {
-            input_capture::is_locked()
         }
     }
 
@@ -767,7 +746,7 @@ fn receive(args: &[String]) -> Result<(), String> {
         Box::new(Injected(device)),
         Box::new(Prompt(Mutex::new(()), Arc::clone(&terminal))),
         #[cfg(target_os = "linux")]
-        Box::new(Lock(LockWatcher::start())),
+        Box::new(Lock(gremlan::desktop::LockWatcher::start())),
         #[cfg(windows)]
         Box::new(Lock),
         #[cfg(target_os = "linux")]
@@ -1019,6 +998,26 @@ enum Heard {
     Clipboard,
 }
 
+/// This machine's session lock, for `receive` and `control` alike.
+#[cfg(target_os = "linux")]
+struct Lock(gremlan::desktop::LockWatcher);
+#[cfg(target_os = "linux")]
+impl gremlan::receiver::LockState for Lock {
+    fn is_locked(&self) -> bool {
+        self.0.is_locked()
+    }
+}
+
+/// Windows: the session lock, which fails closed (D-64).
+#[cfg(windows)]
+struct Lock;
+#[cfg(windows)]
+impl gremlan::receiver::LockState for Lock {
+    fn is_locked(&self) -> bool {
+        input_capture::is_locked()
+    }
+}
+
 /// Start reading what this laptop sends, and wrap its connection.
 #[cfg(any(windows, target_os = "linux"))]
 fn connect_link(
@@ -1039,8 +1038,12 @@ fn connect_link(
         let (store, name, heard) = (store.clone(), name.clone(), heard.clone());
         let (laptop, last_shared) = (granted.laptop, last_shared.clone());
         let mut clipboard = clipboard.clone();
+        #[cfg(target_os = "linux")]
+        let lock = std::sync::Arc::new(Lock(gremlan::desktop::LockWatcher::start()));
+        #[cfg(windows)]
+        let lock = std::sync::Arc::new(Lock);
         move || {
-            let mut messages = LaptopMessages::new(laptop).with_last_shared(last_shared);
+            let mut messages = LaptopMessages::new(laptop, lock).with_last_shared(last_shared);
             let tell = |what| heard.send((screen, what)).is_ok();
             while let Ok(bytes) = reader.receive() {
                 let told = match messages.on_message(&bytes, &store, Some(&mut clipboard)) {

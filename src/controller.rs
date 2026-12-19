@@ -5,7 +5,7 @@
 //! is refused before the PC reveals its own key (`Channel::connect`).
 //!
 //! The PC's own clipboard rules (D-36) are here too, so they hold whatever the laptop does:
-//! laptop text is written only if the PC allows the laptop `clipboard-in` (`LaptopMessages`);
+//! laptop text is written only if the PC allows the laptop `clipboard-in` (`LaptopMessages`), and only while the PC is unlocked;
 //! the PC's text leaves only to a laptop with `clipboard-out` (`clipboard_for`).
 //!
 //! Shared folders (D-45): the PC opens every folder connection, since it listens on no port.
@@ -14,8 +14,10 @@
 //! allows the laptop (`gremlan_files::Host`).
 
 use std::net::{SocketAddr, TcpStream};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::receiver::LockState;
 use gremlan_clipboard::{Assembler, Clipboard, LastShared};
 use gremlan_files::{Access, Asker, Host};
 use gremlan_proto::{Control, Message, NoClipboard};
@@ -200,12 +202,14 @@ pub struct LaptopMessages {
     laptop: PublicKey,
     incoming: Assembler,
     last: LastShared,
+    lock: Arc<dyn LockState>,
 }
 
 impl LaptopMessages {
-    pub fn new(laptop: PublicKey) -> Self {
+    pub fn new(laptop: PublicKey, lock: Arc<dyn LockState>) -> Self {
         Self {
             laptop,
+            lock,
             incoming: Assembler::new(),
             last: LastShared::default(),
         }
@@ -244,6 +248,8 @@ impl LaptopMessages {
                     Some(_) if !store.allows(&self.laptop, Capability::ClipboardIn) => {
                         FromLaptop::Refused(NoClipboard::NotAllowed)
                     }
+                    // A locked PC's clipboard is left alone, whatever the laptop sends.
+                    Some(_) if self.lock.is_locked() => FromLaptop::Refused(NoClipboard::Locked),
                     Some(text) => match clipboard.map(|c| c.write(&text)) {
                         Some(Ok(())) => {
                             self.last.remember(&text);

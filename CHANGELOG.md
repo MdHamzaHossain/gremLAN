@@ -7,6 +7,10 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
 
 ## Unreleased
 
+### Security
+- A receiving machine no longer presses the wake-up key, as it already refused power and sleep.
+- `control` no longer lets another machine write this clipboard while this one is locked.
+
 ### Added
 - The laptop has its own kill switch: type `kill` in `receive`, or press the kill switch hotkey
   (Ctrl+Alt+Shift+K by default, through the desktop's global shortcuts portal). Every
