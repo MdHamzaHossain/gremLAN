@@ -39,6 +39,8 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
 - No laptop can be named `pc` or `all` in a layout.
 
 ### Fixed
+- Controlling from Linux: the other machine no longer disconnects while GNOME's dialog waits, and
+  input comes back even if the desktop refuses the request.
 - Windows: a device that stops reading no longer holds one of `receive`'s threads for good, and
   an offered folder waits 30 s for an answer as on Linux (it gave up after 15 s).
 - A slow disk on the other side no longer breaks a folder download after 2 s.

@@ -62,7 +62,7 @@ Allow? [y = 1 hour / a number of minutes (max 480) / N]
 ### `control` (PC)
 
 On Linux (v2, not yet tried) `control <address>` works with one machine: GNOME asks once to
-allow input capture, the pointer leaves on touch, and the desktop's own shortcut is the kill
+allow input capture (and the clipboard, if a paired device may use it), the pointer leaves on touch, and the desktop's own shortcut is the kill
 switch. Several laptops need Windows.
 
 | Option | Meaning |

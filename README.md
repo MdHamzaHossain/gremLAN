@@ -14,21 +14,21 @@ the machine being controlled, and nothing travels unencrypted.
 
 > **Status: in development, working between the author's machines.** A Windows PC controls a
 > Fedora laptop or a Kali laptop (one at a time), and they share a clipboard and a folder each.
-> v2 work: the PC also controls a Windows machine (input only), a desktop window wraps the
-> terminal commands, and Linux controlling other machines is built but not yet tried.
+> v2 work: the PC also controls a Windows machine (tried: mouse and keyboard), a desktop window wraps
+> the terminal commands, and Linux controlling other machines is built but not yet tried.
 > Not released yet. What has run on which machine is in
 > [`docs/TEST_MATRIX.md`](docs/TEST_MATRIX.md).
 
-**470 tests pass on the Windows PC** (`cargo test --workspace`; the Linux laptops last ran the v1 suite),
+**479 tests pass on Windows and 464 on Linux** (Ubuntu under WSL; the laptops last ran the v1 suite),
 and every security rule has been broken on purpose once to see a test fail.
 
 ## Features
 
 | Feature (v1)                                                                                                                                                                                                                                                                                                                          | State                                                                                                                                                                                                                                                                                 |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| (v2) The PC controls a Windows machine: pointer, clicks, scroll, typing. Input only; clipboard and folder are refused there for now                                                                                                                                                                                                   | Built; tested PC -> Windows, 2026-12-16                                                                                                                                                                                                                                               |
-| (v2) A Linux laptop controls one other machine (`gremlan control <address>`, GNOME's input-capture portal)                                                                                                                                                                                                                            | Built; not yet tried                                                                                                                                                                                                                                                                  |
-| (v2) A desktop window (`gremlan-app`): Home starts and stops `gremlan control`; Clipboard (per laptop and to all), Folder (list, download, upload), Devices and Settings screens. It runs the terminal command and decides nothing itself                                                                                             | Built; Home, Devices and Settings tried on the PC; Clipboard and Folder screens not yet tried                                                                                                                                                                                         |
+| (v2) The PC controls a Windows machine: pointer, clicks, scroll, typing, its clipboard and shared folder, and "Controlled by" notifications there | Built; mouse and keyboard tested PC -> Windows, 2026-12-16; clipboard, folder and notifications not yet tried between machines |
+| (v2) A Linux laptop controls one other machine, clipboard included (`gremlan control <address>`, GNOME's input-capture portal) | Built; not yet tried |
+| (v2) A desktop window (`gremlan-app`): Home starts and stops `gremlan control`; Devices, Pair, Clipboard (per laptop and to all), Folder (list, download, upload) and Settings (with hotkey recording). It decides nothing itself | Built; Home, Devices and Settings tried on the PC; Pair, Clipboard, Folder and recording not yet tried |
 | Windows PC controls a Linux laptop's mouse and keyboard over the network (GNOME, Wayland)                                                                                                                                                                                                                                             | Built; tested PC -> Fedora; on Kali by a self-test and by crossing to it while locked                                                                                                                                                                                                 |
 | Cross by the screen edge, or with a hotkey (Ctrl+Alt+Shift+G) that always brings input back                                                                                                                                                                                                                                           | Built; tested PC -> Fedora (cross, return by edge, cross again, hotkey)                                                                                                                                                                                                               |
 | Kill switch (Ctrl+Alt+Shift+K): input back at once, connection closed, the laptop must allow again                                                                                                                                                                                                                                    | Built; tested PC -> Fedora                                                                                                                                                                                                                                                            |
@@ -56,7 +56,7 @@ rule is still enforced on the receiving machine. Windows only for now.
 | ![Folder: list, download and upload on a chosen laptop, or upload to all](docs/screenshots/window-folder.png) | ![Settings: hotkeys, clipboard mode and the window colours](docs/screenshots/window-settings.png) |
 
 Laptop names in the pictures are stand-ins. Home, Devices and Settings have been used on the PC;
-the Clipboard and Folder screens are built but not yet tried against a laptop
+the Pair, Clipboard and Folder screens are built but not yet tried against a laptop
 ([test matrix](docs/TEST_MATRIX.md)).
 
 ## Use it
@@ -171,12 +171,19 @@ Diagrams: [overview](docs/diagrams/overview.md), [pairing](docs/diagrams/pairing
   info", then "Run anyway"); each release comes with `SHA256SUMS` to check the download
   (`sha256sum -c SHA256SUMS`). Or build it yourself: `cargo build --release`
   (`scripts/release.sh` builds both and writes the checksums).
+- On GNOME 50 the clipboard permission is asked again each time gremLAN starts: the desktop doesn't
+  keep it, whatever the dialog offers.
 - The shared folder keeps no old copies: replacing or deleting is final (the log records it).
 - If `gremlan control` exits mid-transfer (kill switch, grant ended), a hidden `.gremlan-…`
   temporary file can stay behind; it is never listed and can be deleted.
-- Only one direction in v1: the PC controls the laptops, not the other way round, and the
-  laptops don't talk to each other: a clipboard or file goes from one laptop to the other
-  through the PC.
+- One machine controls at a time, and the controlled ones don't talk to each other: a clipboard or
+  file goes from one laptop to the other through the machine in control.
+- Pairing allows control one way only: the device that ran `pair --listen` can be controlled by the
+  other. Pairing again the other way round replaces that.
+- Controlling a Windows machine: Windows keeps other programs' input out of administrator windows,
+  the lock screen and permission prompts, and nothing can press Ctrl+Alt+Del there.
+- Controlling from Linux needs GNOME with the input-capture portal, works with one machine at a
+  time, and crosses on touch only; while the pointer is at home only the kill switch hotkey works.
 - Two `gremlan control` at once on the same PC is untested and both would grab the mouse; for
   several laptops, use one `gremlan control` with a saved layout. Each laptop is asked in turn
   when it starts.
@@ -184,7 +191,7 @@ Diagrams: [overview](docs/diagrams/overview.md), [pairing](docs/diagrams/pairing
   terminal running `receive`, they suspend or stop it. The PC then drops that laptop (a send that
   can't go through fails after 5 s) and keeps the others.
 - Update the PC and the laptops together: a build that doesn't know a newer message closes the
-  connection rather than guess.
+  connection rather than guess, and says to update both.
 - A device in control can do anything you could at the laptop, including start a program that
   answers gremLAN's questions for it. Allow control only to your own devices.
 - GNOME's pointer acceleration can make the edge-return estimate drift; the hotkey always works.
