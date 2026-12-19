@@ -200,6 +200,7 @@ Diagrams: [overview](docs/diagrams/overview.md), [pairing](docs/diagrams/pairing
 
 ## Documents
 
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): how to set up, change something, or review a change.
 - [`docs/FEATURES.md`](docs/FEATURES.md): everything gremLAN does, and where each feature was
   tried.
 - [`docs/COMMANDS.md`](docs/COMMANDS.md): every command, option, key and setting.
