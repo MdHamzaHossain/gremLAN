@@ -3,7 +3,7 @@
     "target": "ES2022",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "ES2022",
-    "moduleDetection": "legacy",
+    "moduleResolution": "bundler",
     "types": [],
     "strict": true,
     "noUncheckedIndexedAccess": true,
@@ -13,7 +13,7 @@
     "noEmitOnError": true,
     "newLine": "lf",
     "rootDir": "ui-src",
-    "outDir": "ui"
+    "outDir": "ui/js"
   },
   "include": ["ui-src"]
 }

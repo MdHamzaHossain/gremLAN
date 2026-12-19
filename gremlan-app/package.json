@@ -3,7 +3,8 @@
   "private": true,
   "license": "GPL-3.0-or-later",
   "scripts": {
-    "build": "tsc"
+    "clean": "node -e \"fs.rmSync('ui/js', { recursive: true, force: true })\"",
+    "build": "npm run clean && tsc"
   },
   "devDependencies": {
     "typescript": "7.1.2"

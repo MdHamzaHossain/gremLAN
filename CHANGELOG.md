@@ -53,6 +53,8 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
 - A slow disk on the other side no longer breaks a folder download after 2 s.
 - A laptop that stops reading (its `receive` suspended, say) no longer freezes `gremlan control`:
   after 5 s its sends fail and it is dropped; the others carry on.
+- The window: when Connect on the Pair screen fails at once, the reason stays on the screen; and
+  a slow screen no longer covers the tab you opened after it.
 
 ## 0.1.0 · 2026-12-16
 
