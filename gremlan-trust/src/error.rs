@@ -21,7 +21,11 @@ impl Display for ChannelError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(reason) => write!(f, "connection error: `{reason}`"),
-            Self::Crypto(reason) => write!(f, "secure channel error: `{reason}`"),
+            Self::Crypto(reason) => write!(
+                f,
+                "secure channel error: `{reason}`. The two machines may run different gremLAN \
+                 versions (update both), or the data was changed on the way"
+            ),
             Self::PeerRefused { fingerprint } => {
                 write!(f, "device `{fingerprint}` is not paired with this machine")
             }

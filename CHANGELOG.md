@@ -32,6 +32,8 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
   pressing them. Tested automatically; not yet tried between machines.
 
 ### Changed
+- Connecting to a machine on another gremLAN protocol version, which was always refused, now says to
+  update both.
 - `gremlan control <address>` (one laptop) runs through the same loop as several; it behaves as
   before, and the home key works there too.
 - No laptop can be named `pc` or `all` in a layout.

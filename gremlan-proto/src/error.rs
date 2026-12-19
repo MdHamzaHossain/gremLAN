@@ -37,7 +37,11 @@ impl Display for ProtocolError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::Empty => write!(f, "empty message"),
-            Self::UnknownEventType(t) => write!(f, "unknown event type: `{t}`"),
+            Self::UnknownEventType(t) => write!(
+                f,
+                "unknown message type `{t}`; the other machine may run another gremLAN version \
+                 (update both)"
+            ),
             Self::WrongLength {
                 event_type,
                 expected,

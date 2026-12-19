@@ -268,6 +268,39 @@ fn a_peer_speaking_another_protocol_version_cant_complete_the_handshake() {
     assert!(laptop_thread.join().unwrap().is_err());
 }
 
+/// The side that connects is the one that notices, so its error says what to do about it.
+#[test]
+fn connecting_to_another_protocol_version_says_to_update_both() {
+    let (pc_end, mut new_laptop, _wire) = helpers::pipe();
+    let laptop_thread = thread::spawn(move || {
+        let builder = snow::Builder::new(NOISE_PARAMS.parse().unwrap());
+        let keypair = builder.generate_keypair().unwrap();
+        let mut handshake = snow::Builder::new(NOISE_PARAMS.parse().unwrap())
+            .local_private_key(&keypair.private)
+            .unwrap()
+            .prologue(b"gremLAN protocol 2")
+            .unwrap()
+            .build_responder()
+            .unwrap();
+        let mut length = [0u8; 2];
+        std::io::Read::read_exact(&mut new_laptop, &mut length).unwrap();
+        let mut first = vec![0u8; usize::from(u16::from_be_bytes(length))];
+        std::io::Read::read_exact(&mut new_laptop, &mut first).unwrap();
+        let mut buffer = vec![0u8; 1024];
+        handshake.read_message(&first, &mut buffer).unwrap();
+        let length = handshake.write_message(&[], &mut buffer).unwrap();
+        new_laptop
+            .write_all(&(length as u16).to_be_bytes())
+            .unwrap();
+        new_laptop.write_all(&buffer[..length]).unwrap();
+        new_laptop
+    });
+    let pc = DeviceKey::generate().unwrap();
+    let error = Channel::connect(pc_end, &pc, |_| true).err().unwrap();
+    assert!(error.to_string().contains("update both"), "{error}");
+    drop(laptop_thread.join().unwrap());
+}
+
 // ---------------- pairing codes
 
 #[test]
