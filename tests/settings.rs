@@ -571,3 +571,14 @@ fn discovery_defaults_to_on_and_can_be_turned_off() {
         .discoverable
     );
 }
+
+#[test]
+fn an_unknown_lock_is_refused_unless_the_user_allows_it() {
+    assert!(!Settings::default().unknown_lock_allowed);
+    let allowed = Settings::from_text("unknown-lock = allow").unwrap();
+    assert!(allowed.unknown_lock_allowed);
+    assert_eq!(Settings::from_text(&allowed.to_text()).unwrap(), allowed);
+    for wrong in ["on", "yes", "", "allowed"] {
+        assert!(Settings::from_text(&format!("unknown-lock = {wrong}")).is_err());
+    }
+}

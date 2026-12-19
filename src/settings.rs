@@ -99,6 +99,8 @@ pub struct Settings {
     pub notifications: bool,
     /// answer when another machine looks for this one on the network, while pairing or receiving
     pub discoverable: bool,
+    /// Linux: take input although this desktop can't say whether it is locked (`lock.rs`)
+    pub unknown_lock_allowed: bool,
     /// the window's colours: `system` follows the desktop, or `light` / `dark`. The terminal
     /// ignores it.
     pub theme: String,
@@ -143,6 +145,7 @@ impl Default for Settings {
             extend_window: DEFAULT_EXTEND_WINDOW,
             notifications: true,
             discoverable: true,
+            unknown_lock_allowed: false,
             theme: "system".into(),
             receive_timeout: DEFAULT_RECEIVE_TIMEOUT,
             layout: Vec::new(),
@@ -192,6 +195,9 @@ impl Settings {
                 }
                 "notifications" => settings.notifications = parse_on_off(value).map_err(at)?,
                 "discoverable" => settings.discoverable = parse_on_off(value).map_err(at)?,
+                "unknown-lock" => {
+                    settings.unknown_lock_allowed = parse_unknown_lock(value).map_err(at)?
+                }
                 "theme" => settings.theme = parse_theme(value).map_err(at)?,
                 "layout" => settings.layout = parse_layout(value).map_err(at)?,
                 other => return Err(at(format!("unknown setting `{other}`"))),
@@ -252,6 +258,10 @@ impl Settings {
              # or receiving. The answer holds this machine's name.\n\
              discoverable = {}\n\
              \n\
+             # Linux desktops that can't say whether the screen is locked: refuse input there, or\n\
+             # allow it and accept that a locked screen may be missed.\n\
+             unknown-lock = {}\n\
+             \n\
              # Minutes gremlan receive waits with nobody connected before it stops; 0 never stops.\n\
              receive-timeout = {}\n\
              \n\
@@ -272,6 +282,7 @@ impl Settings {
             self.extend_window.as_secs(),
             if self.notifications { "on" } else { "off" },
             if self.discoverable { "on" } else { "off" },
+            unknown_lock_text(self.unknown_lock_allowed),
             self.receive_timeout.as_secs() / 60,
             self.theme,
             layout_text(&self.layout)
@@ -312,6 +323,10 @@ pub fn change(
         [name, value] if name == "theme" => {
             current.theme = parse_theme(value)?;
             SAVED
+        }
+        [name, value] if name == "unknown-lock" => {
+            current.unknown_lock_allowed = parse_unknown_lock(value)?;
+            "Saved. It takes effect when gremlan receive or control next starts."
         }
         [name, value] if name == "discoverable" => {
             current.discoverable = parse_on_off(value)?;
@@ -368,6 +383,22 @@ pub fn change(
 }
 
 /// `none`, or the shared folder's path.
+pub fn unknown_lock_text(allowed: bool) -> &'static str {
+    if allowed {
+        "allow"
+    } else {
+        "refuse"
+    }
+}
+
+fn parse_unknown_lock(text: &str) -> Result<bool, String> {
+    match text.trim().to_lowercase().as_str() {
+        "allow" => Ok(true),
+        "refuse" => Ok(false),
+        other => Err(format!("must be refuse or allow, not `{other}`")),
+    }
+}
+
 pub fn share_text(share: &Option<PathBuf>) -> String {
     share
         .as_ref()

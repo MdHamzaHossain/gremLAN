@@ -50,6 +50,8 @@ Usage:
   gremlan settings extend-window <seconds>|off     after control by another machine runs out,
                                                    how long you may extend it (default 30)
   gremlan settings discoverable on|off             whether `find` on other machines sees this one
+  gremlan settings unknown-lock refuse|allow       Linux desktops that can't say whether the
+                                                   screen is locked: refuse input (default)
   gremlan settings notifications on|off            desktop notifications when controlled (the
                                                    terminal lines stay)
   gremlan settings receive-timeout <minutes>|0     receive stops after this long with nobody
@@ -349,7 +351,11 @@ fn choose_to_pair() -> Result<SocketAddr, String> {
 /// The address of `host`: a paired device's name is looked for on the network first.
 fn locate(host: &str, port: u16, store: &TrustStore) -> Result<SocketAddr, String> {
     if let Some((key, _)) = store.devices().find(|(_, device)| device.name == host) {
-        let found = discovery::find(discovery::FIND_WAIT)?;
+        // Not being able to search is no reason to stop: the name may also be a host name.
+        let found = discovery::find(discovery::FIND_WAIT).unwrap_or_else(|why| {
+            eprintln!("{why}");
+            Vec::new()
+        });
         let receiving = |one: &&discovery::Found| one.mode == Mode::Receiving && one.claims(key);
         if let Some(one) = found.iter().find(receiving) {
             println!("Found \"{host}\" at {}.", one.address);
@@ -834,7 +840,7 @@ fn receive(args: &[String]) -> Result<(), String> {
         Box::new(Injected(device)),
         Box::new(Prompt(Mutex::new(()), Arc::clone(&terminal))),
         #[cfg(target_os = "linux")]
-        Box::new(Lock(gremlan::desktop::LockWatcher::start())),
+        Box::new(Lock::start(&saved)),
         #[cfg(windows)]
         Box::new(Lock),
         #[cfg(target_os = "linux")]
@@ -1113,6 +1119,29 @@ impl gremlan::receiver::LockState for Lock {
     }
 }
 
+#[cfg(target_os = "linux")]
+impl Lock {
+    fn start(saved: &settings::Settings) -> Self {
+        Self(gremlan::desktop::LockWatcher::start(
+            saved.unknown_lock_allowed,
+        ))
+    }
+}
+#[cfg(windows)]
+impl Lock {
+    fn start(_saved: &settings::Settings) -> Self {
+        Self
+    }
+}
+
+/// What a connection may change on the controlling machine, and the lock that forbids it.
+#[cfg(any(windows, target_os = "linux"))]
+#[derive(Clone)]
+struct Here {
+    clipboard: gremlan_clipboard::LateClipboard,
+    lock: std::sync::Arc<dyn gremlan::receiver::LockState>,
+}
+
 /// Start reading what this laptop sends, and wrap its connection.
 #[cfg(any(windows, target_os = "linux"))]
 fn connect_link(
@@ -1121,7 +1150,7 @@ fn connect_link(
     address: SocketAddr,
     granted: gremlan::controller::Granted,
     store: &gremlan_trust::TrustStore,
-    clipboard: &gremlan_clipboard::LateClipboard,
+    here: &Here,
     heard: &std::sync::mpsc::Sender<(input_capture::layout::ScreenId, Heard)>,
 ) -> Link {
     use gremlan::controller::{FromLaptop, LaptopMessages};
@@ -1132,11 +1161,10 @@ fn connect_link(
     std::thread::spawn({
         let (store, name, heard) = (store.clone(), name.clone(), heard.clone());
         let (laptop, last_shared) = (granted.laptop, last_shared.clone());
-        let mut clipboard = clipboard.clone();
-        #[cfg(target_os = "linux")]
-        let lock = std::sync::Arc::new(Lock(gremlan::desktop::LockWatcher::start()));
-        #[cfg(windows)]
-        let lock = std::sync::Arc::new(Lock);
+        let Here {
+            mut clipboard,
+            lock,
+        } = here.clone();
         move || {
             let mut messages = LaptopMessages::new(laptop, lock).with_last_shared(last_shared);
             let tell = |what| heard.send((screen, what)).is_ok();
@@ -1221,6 +1249,10 @@ fn control(args: &[String]) -> Result<(), String> {
     let (heard_tx, heard) = std::sync::mpsc::channel();
     // With nobody allowed the clipboard, an empty slot: every use is refused before reading it.
     let clipboard = start_clipboard(&dir, &store).unwrap_or_default();
+    let here = Here {
+        clipboard: clipboard.clone(),
+        lock: std::sync::Arc::new(Lock::start(&saved)),
+    };
 
     let (capture, links) = match options.positional.first() {
         // One laptop, as in v1: its edge maps in proportion (`Crossing`).
@@ -1287,14 +1319,14 @@ fn control(args: &[String]) -> Result<(), String> {
                 || start_portal_capture(remote, edge, hold, keys, &saved),
             )?);
             let name = granted.laptop_name.clone();
-            let link = connect_link(ONLY, name, address, granted, &store, &clipboard, &heard_tx);
+            let link = connect_link(ONLY, name, address, granted, &store, &here, &heard_tx);
             (capture, vec![link])
         }
         // Several laptops, from the saved layout (D-78, D-80).
         #[cfg(windows)]
         None => {
             let (capture, links) =
-                control_layout(&saved, exit_keys, keys, &key, &store, &clipboard, &heard_tx)?;
+                control_layout(&saved, exit_keys, keys, &key, &store, &here, &heard_tx)?;
             (Box::new(capture) as Box<dyn Capture>, links)
         }
         #[cfg(target_os = "linux")]
@@ -1323,7 +1355,7 @@ fn control_layout(
     keys: input_capture::Shortcuts,
     key: &gremlan_trust::DeviceKey,
     store: &gremlan_trust::TrustStore,
-    clipboard: &gremlan_clipboard::LateClipboard,
+    here: &Here,
     heard: &std::sync::mpsc::Sender<(input_capture::layout::ScreenId, Heard)>,
 ) -> Result<(input_capture::WindowsCapture, Vec<Link>), String> {
     use gremlan::multi;
@@ -1385,7 +1417,7 @@ fn control_layout(
                 leave_keys[screen] = granted.edge_keys.clone();
                 let name = placement.name.clone();
                 links.push(connect_link(
-                    screen, name, address, granted, store, clipboard, heard,
+                    screen, name, address, granted, store, here, heard,
                 ));
             }
             // Dropping `granted` closes its connection, which ends its session there.

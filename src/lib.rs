@@ -8,6 +8,7 @@ pub mod desktop;
 pub mod discovery;
 pub mod folder_commands;
 pub mod hotkey;
+pub mod lock;
 pub mod multi;
 #[cfg(windows)]
 #[path = "notify_windows.rs"]

@@ -199,6 +199,12 @@ files created `0644`.
 ## Not covered (known limits)
 - **The lock check is only as good as the desktop's answer.** The receiver refuses input while
   locked (D-21), but Linux may report the lock slightly after the lock screen appears.
+- **Linux desktops that can't say whether they are locked** (Sway, Hyprland, i3 and others) count as
+  locked, so nothing gets in, until that machine's user sets `unknown-lock = allow`. gremLAN then still
+  notices the common lockers by their process (`src/lock.rs`), **but a locker it doesn't know looks
+  like an open screen**, and a device in control could type into it
+  (`a_desktop_that_cannot_say_counts_as_locked_until_its_user_accepts_that`,
+  `anyone_saying_locked_wins_even_where_the_user_accepted_the_risk`).
 - **The PC's own lock screen and UAC prompts.** Tested 2026-12-16 with `capture_print` (Win+L
   on the PC, then mouse moved on the lock screen, then unlocked): no key was captured, the
   password included, **but the mouse was: it crossed twice on the lock screen.** So someone at a

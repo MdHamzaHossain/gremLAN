@@ -14,6 +14,10 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
   Tried only on one Windows PC.
 
 ### Security
+- Linux: on desktops that can't say whether the screen is locked (Sway, Hyprland, i3), `receive` now
+  refuses input instead of assuming it is open. `gremlan settings unknown-lock allow` accepts the risk;
+  common lockers are still noticed. KDE, Cinnamon, MATE and XFCE are asked directly. Not yet tried on a
+  real desktop other than GNOME.
 - A receiving machine no longer presses the wake-up key, as it already refused power and sleep.
 - `control` no longer lets another machine write this clipboard while this one is locked.
 

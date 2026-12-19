@@ -168,6 +168,8 @@ keys and let go.
 | `settings clipboard-ignore <a.exe, b.exe>` | KeePass, KeePassXC, 1Password, Bitwarden | Programs whose copies never leave this machine. |
 | `settings share <full folder path>\|none` | `none` | The one folder paired devices may use, as each was allowed at pairing. |
 | `settings extend-window <seconds>\|off` | 30 | Laptop: how long you have to extend control after it runs out (at most 300; `off`: it just ends). |
+| `settings discoverable on\|off` | on | Whether `find` on other machines sees this one, while it is pairing or receiving. |
+| `settings unknown-lock refuse\|allow` | refuse | Linux desktops that can't say whether the screen is locked (Sway, Hyprland, i3): refuse input and clipboard there, or accept that a locked screen may be missed. |
 | `settings notifications on\|off` | `on` | Laptop: desktop notifications. The terminal lines stay either way. |
 | `settings receive-timeout <minutes>\|0` | 30 | Laptop: `receive` stops after this long with nobody connected (at most a week; `0` or `never`: no limit). |
 

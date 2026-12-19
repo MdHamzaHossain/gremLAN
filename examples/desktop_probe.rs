@@ -4,7 +4,7 @@
 fn main() {
     #[cfg(target_os = "linux")]
     {
-        println!("locked: {:?}", gremlan::desktop::read_locked());
+        println!("locked: {:?}", gremlan::desktop::read_lock(false));
         println!(
             "notification: {:?}",
             gremlan::desktop::notify(

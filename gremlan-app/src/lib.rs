@@ -24,6 +24,7 @@ pub fn settings_get(dir: &Path) -> Result<Value, String> {
         "share": settings::share_text(&s.share),
         "notifications": if s.notifications { "on" } else { "off" },
         "discoverable": if s.discoverable { "on" } else { "off" },
+        "unknown-lock": settings::unknown_lock_text(s.unknown_lock_allowed),
         "theme": s.theme,
         "extend-window": s.extend_window.as_secs().to_string(),
         "receive-timeout": (s.receive_timeout.as_secs() / 60).to_string(),
