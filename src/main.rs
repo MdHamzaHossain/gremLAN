@@ -2,12 +2,14 @@
 //! (Windows PC). Arguments are parsed by hand to keep dependencies few.
 
 use std::io::{BufRead, Write};
-use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
+use std::net::{SocketAddr, TcpListener, ToSocketAddrs, UdpSocket};
 use std::process::ExitCode;
 
 use gremlan::config::{self, DEFAULT_PORT};
+use gremlan::discovery::{self, Announcer, Mode};
 use gremlan::pairing::{self, FolderAccess, PairingQuestions};
 use gremlan::settings;
+use gremlan_trust::{PublicKey, TrustStore};
 
 const USAGE: &str = "\
 gremLAN: one mouse and keyboard across your own machines.
@@ -23,6 +25,7 @@ Usage:
                                                    where the laptop sits (default right)
   gremlan control [--edge E] [--hotkey K]          Windows: control every laptop in the saved
                                                    layout (gremlan settings layout)
+  gremlan find                                     machines on this network that are pairing or receiving
   gremlan devices                                  this device's key and the paired devices
   gremlan settings                                 show this machine's settings
   gremlan settings edge auto|<keys>|record         crossing out of this screen: on touch, or
@@ -46,6 +49,7 @@ Usage:
                                                    each was allowed at pairing
   gremlan settings extend-window <seconds>|off     after control by another machine runs out,
                                                    how long you may extend it (default 30)
+  gremlan settings discoverable on|off             whether `find` on other machines sees this one
   gremlan settings notifications on|off            desktop notifications when controlled (the
                                                    terminal lines stay)
   gremlan settings receive-timeout <minutes>|0     receive stops after this long with nobody
@@ -71,6 +75,7 @@ fn main() -> ExitCode {
         Some("receive") => receive(&args[1..]),
         Some("control") => control(&args[1..]),
         Some("devices") => devices(),
+        Some("find") => find(),
         Some("settings") => settings_command(&args[1..]),
         Some("--version" | "-V") => {
             println!("gremLAN {}", env!("CARGO_PKG_VERSION"));
@@ -243,6 +248,7 @@ fn pair(args: &[String]) -> Result<(), String> {
     );
 
     let paired = if options.listen {
+        let saved = settings::load(&dir)?;
         let listener = TcpListener::bind(("0.0.0.0", options.port))
             .map_err(|e| format!("cannot listen on port {}: {e}", options.port))?;
         println!(
@@ -250,19 +256,20 @@ fn pair(args: &[String]) -> Result<(), String> {
             pairing::PAIRING_TIMEOUT.as_secs(),
             options.port
         );
+        let _answering = answer_searches(
+            saved.discoverable,
+            Mode::Pairing,
+            options.port,
+            &name,
+            &key.public(),
+        );
         pairing::listen(listener, &key, &name, &mut store, &Terminal)?
     } else {
-        let host = options
-            .positional
-            .first()
-            .ok_or("give the address of the device that is listening, or --listen")?;
-        pairing::connect(
-            resolve(host, options.port)?,
-            &key,
-            &name,
-            &mut store,
-            &Terminal,
-        )?
+        let address = match options.positional.first() {
+            Some(host) => resolve(host, options.port)?,
+            None => choose_to_pair()?,
+        };
+        pairing::connect(address, &key, &name, &mut store, &Terminal)?
     };
     config::save_store(&dir, &store)?;
     println!(
@@ -271,6 +278,85 @@ fn pair(args: &[String]) -> Result<(), String> {
         paired.key.fingerprint()
     );
     Ok(())
+}
+
+// ---------------- finding
+
+/// Answer `gremlan find` from other machines, until the returned value is dropped.
+fn answer_searches(
+    wanted: bool,
+    mode: Mode,
+    port: u16,
+    name: &str,
+    key: &PublicKey,
+) -> Option<Announcer> {
+    if !wanted {
+        return None;
+    }
+    UdpSocket::bind(("0.0.0.0", discovery::DISCOVERY_PORT))
+        .map_err(|e| e.to_string())
+        .and_then(|socket| discovery::announce(socket, mode, port, name, key))
+        .map_err(|e| eprintln!("other machines can't find this one ({e}); give them its address"))
+        .ok()
+}
+
+fn find() -> Result<(), String> {
+    let store = config::load_store(&config::config_dir()?)?;
+    let found = discovery::find(discovery::FIND_WAIT)?;
+    if found.is_empty() {
+        println!(
+            "Nothing found. The other machine must be running `pair --listen` or `receive`, on \
+             this network, with its firewall letting UDP {} in.",
+            discovery::DISCOVERY_PORT
+        );
+    }
+    for one in found {
+        let doing = match one.mode {
+            Mode::Pairing => "waiting to pair",
+            Mode::Receiving => "receiving",
+        };
+        let known = store
+            .devices()
+            .find(|(key, _)| one.claims(key))
+            .map_or(String::new(), |(_, device)| {
+                format!(", looks like paired \"{}\"", device.name)
+            });
+        println!("  \"{}\" at {}: {doing}{known}", one.name, one.address);
+    }
+    Ok(())
+}
+
+/// Look for machines waiting to pair, and let the user pick one.
+fn choose_to_pair() -> Result<SocketAddr, String> {
+    const NONE: &str = "no machine waiting to pair was found; start `gremlan pair --listen` \
+                        there, or give its address";
+    println!("Looking for machines waiting to pair...");
+    let mut found = discovery::find(discovery::FIND_WAIT)?;
+    found.retain(|one| one.mode == Mode::Pairing);
+    if found.is_empty() {
+        return Err(NONE.into());
+    }
+    for (number, one) in found.iter().enumerate() {
+        println!("  {}. \"{}\" at {}", number + 1, one.name, one.address);
+    }
+    ask("Pair with which number? ")
+        .and_then(|text| text.parse::<usize>().ok())
+        .and_then(|number| found.get(number.checked_sub(1)?))
+        .map(|one| one.address)
+        .ok_or_else(|| "nothing chosen".into())
+}
+
+/// The address of `host`: a paired device's name is looked for on the network first.
+fn locate(host: &str, port: u16, store: &TrustStore) -> Result<SocketAddr, String> {
+    if let Some((key, _)) = store.devices().find(|(_, device)| device.name == host) {
+        let found = discovery::find(discovery::FIND_WAIT)?;
+        let receiving = |one: &&discovery::Found| one.mode == Mode::Receiving && one.claims(key);
+        if let Some(one) = found.iter().find(receiving) {
+            println!("Found \"{host}\" at {}.", one.address);
+            return Ok(one.address);
+        }
+    }
+    resolve(host, port)
 }
 
 // ---------------- devices
@@ -739,6 +825,8 @@ fn receive(args: &[String]) -> Result<(), String> {
         .map_err(|e| format!("cannot listen on port {}: {e}", options.port))?;
 
     let terminal = Arc::new(Terminal::default());
+    let public = key.public();
+    let name = config::default_name();
     let mut receiver = Receiver::new(
         key,
         store,
@@ -823,6 +911,13 @@ fn receive(args: &[String]) -> Result<(), String> {
         screen.0,
         screen.1,
         edge_rule(&edge)
+    );
+    let _answering = answer_searches(
+        saved.discoverable,
+        Mode::Receiving,
+        options.port,
+        &name,
+        &public,
     );
     let ticking = Arc::clone(&receiver);
     std::thread::spawn(move || ticking.run_ticks());
@@ -1141,7 +1236,7 @@ fn control(args: &[String]) -> Result<(), String> {
                     ))
                 }
             };
-            let address = resolve(host, options.port)?;
+            let address = locate(host, options.port, &store)?;
             println!("Asking {address} for control; answer on the laptop...");
             #[cfg_attr(windows, allow(unused_mut))]
             let mut granted = controller::request_control(address, &key, &store)?;

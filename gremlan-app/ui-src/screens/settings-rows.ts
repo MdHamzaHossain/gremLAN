@@ -86,6 +86,13 @@ export const ROWS: Row[] = [
     simple: false,
   },
   {
+    name: 'discoverable',
+    label: 'Let other devices find this one',
+    kind: ['on', 'off'],
+    hint: 'Only while pairing or receiving. They see its name.',
+    simple: false,
+  },
+  {
     name: 'extend-window',
     label: 'Seconds to extend control',
     kind: 'text',

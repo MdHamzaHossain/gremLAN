@@ -12,11 +12,19 @@ and the machine being controlled.
 | `gremlan pair <address> [--port N] [--name NAME]` | Either | Pairs with a device that is listening. |
 | `gremlan receive [--port N] [--screen WxH] [--edge E] [--once]` | Either | Lets paired devices ask for control, and serves the clipboard and shared folder. |
 | `gremlan control <address> [--port N] [--side S] [--edge E] [--hotkey K]` | Either | Controls a paired machine. Linux needs GNOME and takes one address. |
+| `gremlan find` | Either | Lists machines on this network that are pairing or receiving. |
 | `gremlan devices` | Either | Shows this device's key, where its files are, and the paired devices. |
 | `gremlan settings ...` | Either | Shows or changes this machine's settings (below). |
 | `gremlan --version` | Either | Prints the version. |
 
 The default port is 4250 (TCP). It must be reachable on the machine being controlled.
+
+### Finding machines
+
+A machine running `pair --listen` or `receive` answers when another looks for it, with its name.
+So you can type `gremlan pair` with no address and pick from a list, or `gremlan control
+<paired name>`. It needs UDP 4250 let in by that machine's firewall. Some networks block it; the
+address always works. `gremlan settings discoverable off` stops this machine answering.
 
 ### Pairing
 

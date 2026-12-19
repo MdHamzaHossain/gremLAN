@@ -97,6 +97,8 @@ pub struct Settings {
     pub extend_window: Duration,
     /// desktop notifications ("Controlled by", warnings); the terminal says it either way
     pub notifications: bool,
+    /// answer when another machine looks for this one on the network, while pairing or receiving
+    pub discoverable: bool,
     /// the window's colours: `system` follows the desktop, or `light` / `dark`. The terminal
     /// ignores it.
     pub theme: String,
@@ -140,6 +142,7 @@ impl Default for Settings {
             share: None,
             extend_window: DEFAULT_EXTEND_WINDOW,
             notifications: true,
+            discoverable: true,
             theme: "system".into(),
             receive_timeout: DEFAULT_RECEIVE_TIMEOUT,
             layout: Vec::new(),
@@ -188,6 +191,7 @@ impl Settings {
                     settings.extend_window = parse_extend_window(value).map_err(at)?
                 }
                 "notifications" => settings.notifications = parse_on_off(value).map_err(at)?,
+                "discoverable" => settings.discoverable = parse_on_off(value).map_err(at)?,
                 "theme" => settings.theme = parse_theme(value).map_err(at)?,
                 "layout" => settings.layout = parse_layout(value).map_err(at)?,
                 other => return Err(at(format!("unknown setting `{other}`"))),
@@ -244,6 +248,10 @@ impl Settings {
              # lines only.\n\
              notifications = {}\n\
              \n\
+             # Answer when another machine looks for this one on the local network, while pairing\n\
+             # or receiving. The answer holds this machine's name.\n\
+             discoverable = {}\n\
+             \n\
              # Minutes gremlan receive waits with nobody connected before it stops; 0 never stops.\n\
              receive-timeout = {}\n\
              \n\
@@ -263,6 +271,7 @@ impl Settings {
             share_text(&self.share),
             self.extend_window.as_secs(),
             if self.notifications { "on" } else { "off" },
+            if self.discoverable { "on" } else { "off" },
             self.receive_timeout.as_secs() / 60,
             self.theme,
             layout_text(&self.layout)
@@ -303,6 +312,10 @@ pub fn change(
         [name, value] if name == "theme" => {
             current.theme = parse_theme(value)?;
             SAVED
+        }
+        [name, value] if name == "discoverable" => {
+            current.discoverable = parse_on_off(value)?;
+            "Saved. It takes effect when gremlan receive or pair --listen next starts."
         }
         [name, value] if name == "notifications" => {
             current.notifications = parse_on_off(value)?;

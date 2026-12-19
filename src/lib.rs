@@ -5,6 +5,7 @@ pub mod config;
 pub mod controller;
 #[cfg(target_os = "linux")]
 pub mod desktop;
+pub mod discovery;
 pub mod folder_commands;
 pub mod hotkey;
 pub mod multi;

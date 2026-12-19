@@ -7,6 +7,12 @@ pairings or settings must be redone. Before 1.0.0 a minor version may break.
 
 ## Unreleased
 
+### Added
+- Finding machines without typing an IP address: `gremlan find` lists the ones pairing or
+  receiving on this network, `gremlan pair` with no address lets you pick one, and `gremlan
+  control <paired name>` finds it. Turn answering off with `gremlan settings discoverable off`.
+  Tried only on one Windows PC.
+
 ### Security
 - A receiving machine no longer presses the wake-up key, as it already refused power and sleep.
 - `control` no longer lets another machine write this clipboard while this one is locked.

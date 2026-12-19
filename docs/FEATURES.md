@@ -30,7 +30,8 @@ the machine are in the matrix.
 | Pairing by a 6-digit code compared on both screens | Both sides must say yes. Tested PC <-> Fedora. |
 | Pinned device keys | Unknown keys are refused before any message is read. |
 | Separate permissions per device | Input; clipboard in; clipboard out; shared folder (none, read or modify). Changed by pairing again. |
-| Connect by IP address | There is no discovery; this is the only way. |
+| Find machines on the network | `gremlan find`; pick one to pair with, or control a paired one by name. Tried only on one Windows PC; not between machines. |
+| Connect by IP address | Always works, also where the network blocks finding. |
 
 ## Mouse and keyboard (PC controls the laptop)
 
@@ -101,7 +102,6 @@ that owns the folder.
 
 ## Not included
 
-- Finding devices on the network by themselves.
 - macOS, X11-specific testing, screen sharing and chat.
 - Two `gremlan control` at once on one PC (both would grab the mouse).
 - Old copies: the shared folder keeps none (replacing or deleting is final, and the log

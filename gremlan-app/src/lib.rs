@@ -23,6 +23,7 @@ pub fn settings_get(dir: &Path) -> Result<Value, String> {
         "clipboard-ignore": s.clipboard_ignore.join(", "),
         "share": settings::share_text(&s.share),
         "notifications": if s.notifications { "on" } else { "off" },
+        "discoverable": if s.discoverable { "on" } else { "off" },
         "theme": s.theme,
         "extend-window": s.extend_window.as_secs().to_string(),
         "receive-timeout": (s.receive_timeout.as_secs() / 60).to_string(),

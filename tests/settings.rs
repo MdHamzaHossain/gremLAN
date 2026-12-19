@@ -549,3 +549,25 @@ fn the_theme_defaults_to_system_and_only_takes_three_values() {
         assert!(Settings::from_text(bad).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn discovery_defaults_to_on_and_can_be_turned_off() {
+    assert!(Settings::default().discoverable);
+    assert!(
+        !Settings::from_text("discoverable = off")
+            .unwrap()
+            .discoverable
+    );
+    assert!(Settings::from_text("discoverable = maybe").is_err());
+    assert!(
+        !Settings::from_text(
+            &Settings {
+                discoverable: false,
+                ..Settings::default()
+            }
+            .to_text()
+        )
+        .unwrap()
+        .discoverable
+    );
+}

@@ -5,7 +5,7 @@ export type SettingName =
   | 'hotkey' | 'home' | 'killswitch'
   | 'clipboard' | 'clipboard-shortcut' | 'clipboard-ignore'
   | 'edge' | 'layout' | 'share' | 'theme'
-  | 'notifications' | 'extend-window' | 'receive-timeout';
+  | 'notifications' | 'discoverable' | 'extend-window' | 'receive-timeout';
 
 export interface Device {
   name: string;
